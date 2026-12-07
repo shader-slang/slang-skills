@@ -1,257 +1,281 @@
 ---
 allowed-tools: Bash Read Write Edit Grep Glob
 argument-hint: '[--repo owner/repo-or-url-or-remote] [--no-draft] [--wsl]'
-description: Create and publish a GitHub pull request for Slang work. By default the PR targets the upstream repository (the parent of the origin fork, or origin itself when origin is not a fork). The branch is pushed to origin, which is assumed to be the user's fork, and the PR is opened from the fork to the upstream repository. The PR is assigned to the authenticated GitHub account. It uses draft PRs only for shader-slang/* targets unless the user specifies another repository, remote, or draft option. The PR description is short, so that it stays readable in `git log`; a detailed description is posted as a PR comment. Use for Slang-related PR creation requests, including shader-slang/* targets even when the user does not explicitly name this skill. Handles WSL environments that require Windows-hosted tools unless --wsl is requested.
+description: Create and publish a GitHub pull request for Slang work. The branch is pushed to origin (normally the user's fork), and the PR opens in the upstream repository (the parent of origin, or origin itself when it is not a fork) unless the user names another repository or remote. The PR is assigned to the authenticated account and is a draft only for shader-slang/* targets, unless the user asks otherwise. The PR body is a short plain-text description that stays readable in git log; the detailed description is a PR comment. Use for any Slang-related PR creation request, including shader-slang/* targets when the user does not name this skill. Under WSL it uses Windows-hosted tools unless --wsl is given.
 name: slang-pr-create
 required-capabilities: shell git github-cli file-read
 ---
 # Slang PR Create
 
-Create a focused GitHub pull request from the current branch.
-
-Assume that the working directory is a clone of the user's GitHub fork. The
-process is:
-
-1. Push the current branch to the fork (`origin`).
-2. Open the PR from the fork to the upstream repository, which is the parent of
-   the fork (for example, `shader-slang/slang`).
-
-If `origin` is not a fork (for example, a clone of `shader-slang/slang` itself),
-push to `origin` and open the PR in `origin`. If the user names a repo or
-remote, open the PR in that repository instead. The branch is still pushed to
-`origin`.
-
-Use this skill for Slang-related requests to create, open, publish, or prepare
-a PR. It can target any GitHub repository or git remote; requests targeting a
-`shader-slang/*` repository should use this skill even when the user does not
-explicitly invoke `/slang-pr-create`.
+Open a focused PR from the current branch. Push the branch to `origin` and open the PR in the
+target repository.
 
 **Usage**: `/slang-pr-create [--repo owner/repo-or-url-or-remote] [--no-draft] [--wsl]`
 
-PRs targeting `shader-slang/*` are created as drafts by default. PRs targeting
-other repositories are created ready for review. Use `--no-draft` only when a
-`shader-slang/*` PR should be ready for review immediately.
+## Rules
 
-Every created PR is assigned to `@me`. In `gh`, `@me` is the GitHub account that
-is logged in (the account that creates the PR). Do not assign anyone else unless
-the user asks.
+- **Target.** With no argument, the target is the parent of `origin` when `origin` is a fork, else
+  `origin`. An explicit `owner/repo`, GitHub URL or remote name is the target; `origin` given
+  explicitly means `origin` itself. `upstream` with no `upstream` remote means
+  `shader-slang/<origin repo name>`. If an explicit target does not resolve, stop. Do not fall back
+  to a default.
+- **Draft.** A `shader-slang/*` PR is a draft unless the user passes `--no-draft` or asks for a
+  ready PR. Other targets are ready for review.
+- **Assignee.** Assign `@me` (the account that `gh` uses). Assign nobody else unless asked.
+- **Label.** Use at most one compatibility label: `pr: breaking change` when the change clearly
+  breaks compatibility, `pr: non-breaking` when the user says so or it is clear. If unclear, use
+  neither. Apply a label only if the target repository has it; never create labels.
+- **WSL.** Under WSL, use `git.exe` and `gh.exe` unless the user passes `--wsl`. If they are
+  missing, stop and tell the user to install them or rerun with `--wsl`.
+- **Text.** Load `slang-ste-writing` before you write the title and both descriptions. Claims
+  follow the Code craft rules of `slang-code-writer`. Use the terms of `slang-glossary`.
+- **Two parts.** GitHub can use the PR body as the merge commit message. The body is therefore a
+  short plain-text description of at most 1,000 characters. The full explanation goes in a PR
+  comment, which stays out of `git log`.
 
-Only pass labels that are present in the target repository.
+## Workflow
 
-`--wsl` means "use native WSL tools" when running inside WSL. Without it,
-require Windows-hosted `.exe` tools such as `gh.exe`. If they are missing, stop
-and tell the user to install the Windows tools or rerun with `--wsl`.
+1. Select the tools and the scratch files. Use `$GIT`, `$GH` and `clean_line` in every later step.
 
-### Two-part description
+   ```bash
+   ARGS=" ${ARGUMENTS:-} "
+   USE_WSL_TOOLS=false; case "$ARGS" in *" --wsl "*) USE_WSL_TOOLS=true ;; esac
+   DRAFT=true; case "$ARGS" in *" --no-draft "*) DRAFT=false ;; esac
+   is_wsl() { [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; }
+   choose_tool() {
+     t="$1"; if is_wsl && [ "$USE_WSL_TOOLS" = false ]; then t="$1.exe"; fi
+     command -v "$t" >/dev/null 2>&1 && { echo "$t"; return 0; }
+     echo "Missing tool: $t. Install it, or rerun with --wsl for the native WSL tool." >&2; return 1
+   }
+   GIT="$(choose_tool git)" || exit 1
+   GH="$(choose_tool gh)" || exit 1
+   clean_line() { tr -d '\r'; }
+   # Scratch files live outside the worktree. gh.exe needs a Windows path.
+   git_file() {
+     p="$("$GIT" rev-parse --git-path "$1" | clean_line)"
+     case "$p" in *\\*|[A-Za-z]:*) is_wsl && p="$(wslpath -u "$p")" ;; esac; echo "$p"
+   }
+   gh_path() { if [ "${GH%.exe}" != "$GH" ]; then wslpath -w "$1"; else echo "$1"; fi; }
+   BODY_FILE="$(git_file slang-pr-body.md)"; DETAIL_FILE="$(git_file slang-pr-detail.md)"
+   ```
 
-GitHub can use the PR description as the commit message when the PR is merged,
-and a long description makes `git log` hard to read. So the description is split
-in two parts:
+2. Resolve the target, its default branch and the draft setting. Then check access by reading the
+   target repository. Do not use `gh auth status` (see `slang-github`).
 
-1. **Short PR description** (the PR body). It can reach `git log`, so write it
-   as plain text, not Markdown. Keep it to at most **1,000 characters**.
+   ```bash
+   TARGET_ARG=""
+   set -- $ARGS
+   while [ $# -gt 0 ]; do
+     case "$1" in
+       --wsl|--no-draft) ;;
+       --repo) shift; case "${1:-}" in ""|--*) echo "Missing value for --repo"; exit 1 ;; esac
+               TARGET_ARG="$1" ;;
+       --repo=*) TARGET_ARG="${1#--repo=}"
+                 [ -n "$TARGET_ARG" ] || { echo "Missing value for --repo"; exit 1; } ;;
+       *) [ -n "$TARGET_ARG" ] || TARGET_ARG="$1" ;;
+     esac
+     shift
+   done
+   ORIGIN_URL="$("$GIT" remote get-url origin 2>/dev/null | clean_line)"
+   case "$TARGET_ARG" in
+     "") [ -n "$ORIGIN_URL" ] || { echo "No target given and no origin remote"; exit 1; }
+         REPO="$("$GH" repo view "$ORIGIN_URL" --json isFork,parent,nameWithOwner --jq \
+           'if .isFork and .parent then "\(.parent.owner.login)/\(.parent.name)" else .nameWithOwner end' \
+           | clean_line)" ;;
+     */*|http://*|https://*|git@github.com:*) REPO="$TARGET_ARG" ;;
+     *) if "$GIT" remote get-url "$TARGET_ARG" >/dev/null 2>&1; then
+          REPO="$("$GIT" remote get-url "$TARGET_ARG" | clean_line)"
+        elif [ "$TARGET_ARG" = upstream ] && [ -n "$ORIGIN_URL" ]; then
+          N="${ORIGIN_URL%/}"; N="${N##*/}"; REPO="shader-slang/${N%.git}"
+        else
+          echo "Cannot resolve the PR target: $TARGET_ARG"; exit 1
+        fi ;;
+   esac
+   REPO="$("$GH" repo view "$REPO" --json nameWithOwner --jq .nameWithOwner | clean_line)"
+   [ -n "$REPO" ] || { echo "Cannot resolve the PR target repository"; exit 1; }
+   "$GH" api "repos/$REPO" --jq .id || exit 1
+   BASE="$("$GH" repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name | clean_line)"
+   BRANCH="$("$GIT" branch --show-current | clean_line)"
+   case "$REPO" in shader-slang/*) ;; *) DRAFT=false ;; esac
+   ```
 
-2. **Detailed description** (a PR comment). It has the full explanation. Post it
-   directly after the PR is created. A comment is not part of the merge commit
-   message, but readers can still find it on the PR page.
+3. Run `"$GIT" status --short`. If it prints anything, stop. Show the files to the user and ask
+   which option to use. Do not commit, stash, discard or push before the user chooses.
+   1. Commit all changes: ask for a message, then `"$GIT" add -A && "$GIT" commit -m "<message>"`.
+   2. Commit only the staged changes (only if there are staged files): `"$GIT" commit -m "<message>"`.
+   3. Stash: `"$GIT" stash push -m "slang-pr-create stash"`, then continue from HEAD.
+   4. Abort.
 
-### Writing style
+4. Keep the current branch if it is a topic branch. If HEAD is detached or on the default branch,
+   make a topic branch from the latest commit subject. You can ask the user for a name when no
+   single subject describes the change.
 
+<<<<<<< HEAD
+   ```bash
+   if [ -z "$BRANCH" ] || [ "$BRANCH" = "$BASE" ]; then
+     NEW="$("$GIT" log -1 --pretty=%s | clean_line | tr '[:upper:]' '[:lower:]' \
+       | sed -E 's/[^a-z0-9]+/-/g; s/^-+//' | cut -c1-50 | sed -E 's/-+$//')"
+     [ -n "$NEW" ] || NEW="slang-pr-$("$GIT" rev-parse --short HEAD | clean_line)"
+     C="$NEW"; n=1
+     while "$GIT" show-ref --verify --quiet "refs/heads/$C"; do n=$((n + 1)); C="$NEW-$n"; done
+     "$GIT" switch -c "$C" || exit 1
+     echo "HEAD was on $BASE; created topic branch $C." >&2; BRANCH="$C"
+   fi
+   ```
+
+5. Check that the branch has commits that are not on the target default branch. If the log is
+   empty, stop and report that there is nothing to open.
+
+   ```bash
+   "$GIT" fetch "https://github.com/$REPO.git" "$BASE"
+   "$GIT" log --oneline FETCH_HEAD..HEAD
+   ```
+=======
 Write the PR title, the short description, and the detailed comment in Simplified
 Technical English (STE). Load the `slang-ste-writing` skill before you write them.
 Short plain sentences also help to stay under the 1,000-character limit. Every
 claim follows the code-craft rules in `slang-code-writer`: precise, true, tested.
+>>>>>>> origin/main
 
-After you write the files and before you create the PR, run the checker of that
-skill on both files. Fix each finding, then run the checker again:
+6. Push to `origin`. If there is no `origin`, use the branch's remote, then the first remote. If a
+   push is denied, stop. Do not create a fork or add a remote without asking. If the remote branch
+   has other work, publish under a new name.
 
-```bash
-python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$BODY_FILE"
-python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$DETAIL_FILE"
-```
+   ```bash
+   PUSH_REMOTE=origin
+   "$GIT" remote get-url origin >/dev/null 2>&1 \
+     || PUSH_REMOTE="$("$GIT" config --get "branch.$BRANCH.remote" | clean_line)"
+   [ -n "$PUSH_REMOTE" ] || PUSH_REMOTE="$("$GIT" remote | clean_line | head -n 1)"
+   [ -n "$PUSH_REMOTE" ] || { echo "No push remote. Ask before you add one."; exit 1; }
+   PR_HEAD="$BRANCH"
+   if ! OUT="$("$GIT" push -u "$PUSH_REMOTE" "HEAD:refs/heads/$PR_HEAD" 2>&1)"; then
+     echo "$OUT" >&2
+     echo "$OUT" | grep -Eiq 'non-fast-forward|fetch first|stale info|already exists|remote contains work' \
+       || exit 1
+     NEW="$BRANCH-$("$GIT" rev-parse --short HEAD | clean_line)"; PR_HEAD="$NEW"; n=1
+     while "$GIT" ls-remote --exit-code --heads "$PUSH_REMOTE" "$PR_HEAD" >/dev/null 2>&1; do
+       n=$((n + 1)); PR_HEAD="$NEW-$n"
+     done
+     echo "Push was rejected; publishing as $PUSH_REMOTE/$PR_HEAD." >&2
+     "$GIT" push -u "$PUSH_REMOTE" "HEAD:refs/heads/$PR_HEAD" || exit 1
+   fi
+   HEAD_REPO="$("$GH" repo view "$("$GIT" remote get-url --push "$PUSH_REMOTE" | clean_line)" \
+     --json nameWithOwner --jq .nameWithOwner | clean_line)"
+   HEAD_REF="$PR_HEAD"; [ "$HEAD_REPO" = "$REPO" ] || HEAD_REF="${HEAD_REPO%%/*}:$PR_HEAD"
+   ```
 
-The checker reports findings but does not block. Identifiers, code spans, and
-technical names are exempt from the rules.
+7. Find the issues that the PR fixes or relates to. First ask GitHub which open issues link this
+   branch:
 
-## Preconditions
+   ```bash
+   "$GH" api graphql --paginate --slurp -F owner="${REPO%/*}" -F name="${REPO#*/}" -f query='
+   query($owner: String!, $name: String!, $endCursor: String) {
+     repository(owner: $owner, name: $name) {
+       issues(first: 100, states: OPEN, after: $endCursor) {
+         nodes { number repository { nameWithOwner }
+                 linkedBranches(first: 20) { nodes { ref { name } } } }
+         pageInfo { hasNextPage endCursor }
+       } } }' | jq -r --arg b "$BRANCH" '[.[].data.repository.issues.nodes[]
+     | select(any(.linkedBranches.nodes[]?; .ref.name == $b))
+     | "\(.repository.nameWithOwner)#\(.number)"] | unique | .[]'
+   ```
 
-- GitHub CLI (`gh` or `gh.exe`) is installed and authenticated.
-- The current directory is a git worktree for the branch to publish.
-- The branch has committed changes intended for the PR.
+   Without `jq`, read the JSON by hand. If GitHub lists no issue, use the references that the user
+   gave, or numbers from clear local evidence (branch name, commit message, task context). Use only
+   references you are sure of; a missing reference does not stop the PR. Write `#123` for the
+   target repository and `owner/repo#123` for another one. Put each issue in one group:
+   - Fixed (the PR fully fixes it): `Fixes #123`.
+   - Related (it stays open): `Related to #123`. Do not use a closing keyword.
 
-## Select Tools
+8. Write the title and the short description in `$BODY_FILE`. The title is the merge commit
+   subject: the command form, about 72 characters or fewer. The body is plain text, not Markdown,
+   at most 1,000 characters, wrapped at 72 columns, with one blank line between the parts.
 
-Before running any `git` or `gh` command, detect WSL and choose tools. When the
-agent is running under WSL, require `.exe` tools by default because GitHub
-authentication and browser login are often configured on the Windows side. Do
-not silently fall back to native WSL tools in this mode. If the user passes
-`--wsl`, explicitly use native WSL tools instead.
+   ```text
+   Fixes #123
+   Related to owner/repo#456
 
-```bash
-ARGS="${ARGUMENTS:-}"
-USE_WSL_TOOLS=false
-DRAFT=true
-if printf '%s\n' "$ARGS" | grep -Eq '(^|[[:space:]])--wsl([[:space:]]|$)'; then
-  USE_WSL_TOOLS=true
-  ARGS="$(printf '%s\n' "$ARGS" | sed -E 's/(^|[[:space:]])--wsl([[:space:]]|$)/ /; s/^[[:space:]]+//; s/[[:space:]]+$//')"
-fi
-if printf '%s\n' "$ARGS" | grep -Eq '(^|[[:space:]])--no-draft([[:space:]]|$)'; then
-  DRAFT=false
-  ARGS="$(printf '%s\n' "$ARGS" | sed -E 's/(^|[[:space:]])--no-draft([[:space:]]|$)/ /; s/^[[:space:]]+//; s/[[:space:]]+$//')"
-fi
+   Summary: One to three sentences on what the PR changes.
 
-is_wsl() {
-  [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null
-}
+   Root cause: One to three sentences on why the problem happens. A
+   feature or refactor uses "Motivation:" and gives the reason instead.
 
-choose_tool() {
-  tool="$1"
-  if is_wsl && [ "$USE_WSL_TOOLS" = false ]; then
-    if command -v "${tool}.exe" >/dev/null 2>&1; then
-      printf '%s.exe\n' "$tool"
-      return 0
-    fi
-    printf 'Missing Windows-hosted tool: %s.exe\n' "$tool" >&2
-    printf 'Install it on Windows or rerun with --wsl to use native WSL %s.\n' "$tool" >&2
-    return 1
-  fi
+   Generated with <the model and tool that you are, as plain text>
+   ```
 
-  if command -v "$tool" >/dev/null 2>&1; then
-    printf '%s\n' "$tool"
-    return 0
-  fi
-  printf 'Missing native tool: %s\n' "$tool" >&2
-  return 1
-}
+   - No headings, bold, backticks, code fences, tables, Markdown links or HTML. Lists use `1.`.
+   - Omit the issue lines when no reference is known. Never invent one or repeat one.
+   - Put code traces, `file:line` references, the glossary and test logs in the detailed comment.
+   - Use the attribution line of the agent environment if it gives one, as plain text.
+   - A breaking PR adds a `Breaking change:` part after the root cause. It lists what can break
+     for existing systems and shaders, and how users work around or fix it.
 
-GIT="$(choose_tool git)" || exit 1
-GH="$(choose_tool gh)" || exit 1
-```
+9. Write the detailed description in `$DETAIL_FILE` as Markdown. Omit a section that does not
+   apply, and leave no empty heading or placeholder. Do not repeat the issue lines or the
+   attribution line.
 
-Use `$GIT` and `$GH` in all subsequent shell examples. Strip `\r` from command
-substitution output because Windows `.exe` tools may print CRLF:
+   ```markdown
+   _Detailed description. It is a comment so that it stays out of the merge commit message._
 
-```bash
-clean_line() { tr -d '\r'; }
-```
+   ## Motivation
+   ## Proposed solution
+   ## Change summary
+   ## Concepts and vocabulary
+   ## Process report
+   ```
 
-Write the short PR body and the detailed comment outside the tracked worktree,
-then pass a Windows path from `wslpath -w` when `$GH` ends in `.exe`:
+   - Motivation: the problem, from a concrete example ("Consider this example:") with the full
+     relevant snippet.
+   - Proposed solution: the approach and why it is principled.
+   - Change summary: each file or area and what it does, with function names or `file:line`.
+   - Concepts and vocabulary: only the project-specific or subtle terms the report uses.
+   - Process report: a reason for every change, with a code trace for each fix in a chain. Give
+     the input-shape answer of the Problem-solving method in `slang-code-writer`.
+   - No test logs and no `## Test Plan`. Keep it well below the GitHub limit of 65,536 characters.
+   - `slang-pr-resolve-comments` later adds a `## Reviewer directives` section to this comment.
 
-```bash
-BODY_FILE="$("$GIT" rev-parse --git-path slang-pr-body.md | clean_line)"
-DETAIL_FILE="$("$GIT" rev-parse --git-path slang-pr-detail.md | clean_line)"
-if is_wsl && command -v wslpath >/dev/null 2>&1; then
-  case "$BODY_FILE" in
-    *\\*|[A-Za-z]:*) BODY_FILE="$(wslpath -u "$BODY_FILE")" ;;
-  esac
-  case "$DETAIL_FILE" in
-    *\\*|[A-Za-z]:*) DETAIL_FILE="$(wslpath -u "$DETAIL_FILE")" ;;
-  esac
-fi
-BODY_FILE_ARG="$BODY_FILE"
-DETAIL_FILE_ARG="$DETAIL_FILE"
-if is_wsl && [ "${GH%.exe}" != "$GH" ] && command -v wslpath >/dev/null 2>&1; then
-  BODY_FILE_ARG="$(wslpath -w "$BODY_FILE")"
-  DETAIL_FILE_ARG="$(wslpath -w "$DETAIL_FILE")"
-fi
-```
+10. Run the checker on both files. Fix each real finding and run it again.
 
-## Resolve Inputs
+    ```bash
+    python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$BODY_FILE"
+    python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$DETAIL_FILE"
+    ```
 
-Use the repository from the user request when provided. Accept `--repo
-owner/repo`, `--repo https://github.com/owner/repo`, `--repo <git-remote>`, a
-bare positional `owner/repo`, a GitHub URL, or a bare positional git remote name
-such as `origin` or `upstream`.
+11. Create the PR, then post the detailed comment. Set `COMPAT_LABEL` by the label rule.
 
-If a bare token with no slash matches `git remote`, treat that remote's URL as
-the target repository. The branch is still pushed to `origin`.
-
-If the bare token is `upstream` but no `upstream` git remote exists, infer
-`shader-slang/<repo-name>` from the local `origin` repository name. Then forks
-of repositories such as `shader-slang/slangpy` target the matching upstream
-repository.
-
-If no repository or remote is given, target the **upstream** repository, not
-the fork. Look up `origin` on GitHub. When `origin` is a fork, the target is its
-parent repository. When `origin` is not a fork, the target is `origin` itself.
-
-An explicit `origin` argument is different: it targets the `origin` repository
-itself, even if it is a fork.
-
-The target is only the place where the PR is opened. The branch is always pushed
-to `origin`, even when the target is another repository. When `origin` is a
-fork, the PR head is `<fork-owner>:<branch>` (see "Create The PR").
-
-Do not default to a specific `shader-slang/*` repository when any explicit
-repository or remote argument was provided; fail instead if it cannot be
-resolved.
-
-```bash
-# Parse the remaining skill arguments after `--wsl` and `--no-draft` are removed.
-# shellcheck disable=SC2086
-set -- $ARGS
-TARGET_ARG=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --repo)
-      shift
-      if [ $# -eq 0 ] || [ -z "${1:-}" ] || [[ "${1:-}" == --* ]]; then
-        echo "Missing value for --repo"
-        exit 1
+    ```bash
+    COMPAT_LABEL=""   # "pr: breaking change", "pr: non-breaking", or empty
+    LABEL_ARGS=()
+    if [ -n "$COMPAT_LABEL" ]; then
+      if "$GH" label list --repo "$REPO" --limit 1000 --json name --jq '.[].name' | clean_line \
+           | grep -Fxq "$COMPAT_LABEL"; then
+        LABEL_ARGS=(--label "$COMPAT_LABEL")
+      else
+        echo "$REPO has no label '$COMPAT_LABEL'; creating the PR without it." >&2
       fi
-      TARGET_ARG="${1:-}"
-      ;;
-    --repo=*)
-      if [ -z "${1#--repo=}" ]; then
-        echo "Missing value for --repo"
-        exit 1
-      fi
-      TARGET_ARG="${1#--repo=}"
-      ;;
-    *)
-      if [ -z "$TARGET_ARG" ]; then
-        TARGET_ARG="$1"
-      fi
-      ;;
-  esac
-  shift
-done
+    fi
+    if [ "$COMPAT_LABEL" = "pr: breaking change" ] && ! grep -q '^Breaking change:' "$BODY_FILE"; then
+      echo "A breaking PR needs a 'Breaking change:' part in the short description."; exit 1
+    fi
+<<<<<<< HEAD
+    CHARS="$(wc -m < "$BODY_FILE" | tr -d ' \r')"
+    [ "$CHARS" -le 1000 ] || { echo "The body has $CHARS characters; the limit is 1000."; exit 1; }
+    DRAFT_ARGS=(); [ "$DRAFT" = true ] && DRAFT_ARGS=(--draft)
+    PR_URL="$("$GH" pr create --repo "$REPO" --base "$BASE" --head "$HEAD_REF" \
+      --title "<title>" --body-file "$(gh_path "$BODY_FILE")" --assignee @me \
+      "${DRAFT_ARGS[@]}" "${LABEL_ARGS[@]}" | clean_line)" || exit 1
+    echo "$PR_URL"
+    "$GH" pr comment "$PR_URL" --body-file "$(gh_path "$DETAIL_FILE")" \
+      || echo "The detailed comment failed. Retry: $GH pr comment $PR_URL --body-file $(gh_path "$DETAIL_FILE")" >&2
+    ```
 
-TARGET_REMOTE=""
-if [ -z "$TARGET_ARG" ]; then
-  # Default: the upstream repository. Use the parent when origin is a fork,
-  # otherwise origin itself (no fork).
-  ORIGIN_URL="$("$GIT" remote get-url origin 2>/dev/null | clean_line || true)"
-  if [ -z "$ORIGIN_URL" ]; then
-    echo "No repository was given and the origin remote is missing"
-    exit 1
-  fi
-  REPO="$("$GH" repo view "$ORIGIN_URL" --json isFork,parent,nameWithOwner \
-    --jq 'if .isFork and .parent then "\(.parent.owner.login)/\(.parent.name)" else .nameWithOwner end' \
-    | clean_line)"
-  if [ -z "$REPO" ]; then
-    echo "Could not resolve the upstream repository of origin: $ORIGIN_URL"
-    exit 1
-  fi
-elif [[ "$TARGET_ARG" != */* && "$TARGET_ARG" != http://* && "$TARGET_ARG" != https://* && "$TARGET_ARG" != git@github.com:* ]]; then
-  if "$GIT" remote get-url "$TARGET_ARG" >/dev/null 2>&1; then
-    TARGET_REMOTE="$TARGET_ARG"
-    TARGET_URL="$("$GIT" remote get-url "$TARGET_REMOTE" | clean_line)"
-    REPO="$TARGET_URL"
-  elif [ "$TARGET_ARG" = "upstream" ]; then
-    ORIGIN_URL="$("$GIT" remote get-url origin 2>/dev/null | clean_line || true)"
-    if [ -z "$ORIGIN_URL" ]; then
-      echo "Could not infer shader-slang upstream target because the origin remote is missing"
-      exit 1
-    fi
-    ORIGIN_REPO_NAME="${ORIGIN_URL%/}"
-    ORIGIN_REPO_NAME="${ORIGIN_REPO_NAME##*/}"
-    ORIGIN_REPO_NAME="${ORIGIN_REPO_NAME%.git}"
-    if [ -z "$ORIGIN_REPO_NAME" ]; then
-      echo "Could not infer shader-slang upstream target from origin URL: $ORIGIN_URL"
-      exit 1
-    fi
+    In native Windows PowerShell, run the same `git.exe` and `gh.exe` commands in the same order.
+
+12. Report the PR URL, the target and base, the head branch and its repository, any renamed push,
+    the assignee, the labels, the body length, whether the comment was posted, and the validation
+    that ran. If creation fails because of the push remote or the target, explain the failure and
+    ask before you add remotes or change the push destination.
+=======
     REPO="shader-slang/$ORIGIN_REPO_NAME"
   else
     echo "Could not resolve requested or default PR target as a GitHub repo or git remote: $TARGET_ARG"
@@ -904,3 +928,4 @@ fails, say so and give the retry command.
 ## Terminology
 
 Write the PR text in STE (see "Writing style") with the terms of the `slang-glossary` skill. The STE checker reports its unconditional Avoid spellings.
+>>>>>>> origin/main
