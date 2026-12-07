@@ -100,11 +100,10 @@ Avoid fixes shaped like `if (A && B && C && D) then do this special thing` merel
 pass. Such predicate ladders are acceptable only when the input shape is valid, the layer owns that
 shape, and the PR explanation documents why.
 
-Use conversational explanations in code comments and PR reports. Prefer "Consider this example:"
-followed by the relevant user code. Then explain step by step what the compiler builds, which
-producer creates the AST/IR/value shape, what invariant the fix preserves, and which downstream
-consumer relies on it. Include enough source context that a reviewer can understand the scenario
-without reconstructing the surrounding program from memory.
+Use conversational explanations in PR reports. Start with "Consider this example:" and the
+relevant user code. Then explain step by step what the compiler builds and which producer creates
+the shape. Say what invariant the fix preserves and which downstream consumer relies on it. Code
+comments follow the code-craft rules in `slang-code-writer`.
 
 ---
 
@@ -208,12 +207,12 @@ On a remote server, up to 5.
 
 Strategies are listed best-first. See `slang-investigate` skill for the full ranking rationale.
 
-| Bug Type | Best: IR pass | Acceptable: annotate/reject | Last resort: spot-fix |
-|----------|---------------|----------------------------|----------------------|
-| Missing validation | Add validation in IR pass | Reject at frontend (semantic) | Guard in emission |
-| Wrong codegen | Fix or add the IR pass that transforms | Add new IR pass with annotations | Fix emission logic |
-| ICE in pass | Fix the producer so the pass receives canonical input | Reject invalid input earlier (semantic/IR) | Handle a genuinely valid missing case at the crash site |
-| Missing lowering | Extend existing lowering pass | Add new lowering pass | Emit diagnostic (unsupported) |
+| Bug Type | Best: fix the phase that made the shape | Acceptable | Last resort: spot-fix |
+|----------|------------------------------------------|------------|----------------------|
+| Missing validation | Diagnose in semantic checking, in the construct's own check routine | Declare a capability requirement so the front end rejects unsupported targets | None: IR passes and emitters do not validate user code |
+| Wrong codegen | Fix the pass that produced the wrong IR | Add a separate IR pass, with annotations from an earlier phase | Fix emission logic |
+| ICE in pass | Fix the producer so the pass receives canonical input | Reject invalid input in the front end | Handle a genuinely valid missing case at the crash site |
+| Missing lowering | Extend existing lowering pass | Add new lowering pass | Diagnose the unsupported target in the front end |
 
 ### Constructing the Agent Prompt
 
@@ -224,6 +223,7 @@ in each agent's prompt at the marked `{placeholder}` locations:
 - `slang-run-tests` → `{slang-run-tests content}` (test commands, skip detection)
 - `slang-write-test` → `{slang-write-test content}` (test syntax reference)
 - `slang-create-issue` "Commit Rules" section → `{commit-rules}`
+- `slang-code-writer` "Code craft" section → `{code-craft}`
 
 Also include the WSL tool rule in every agent prompt: when running under WSL,
 use Windows-native `git.exe`/`gh.exe`, and `slangc.exe`/`slang-test.exe` for
@@ -254,8 +254,7 @@ You are running in an isolated git worktree with your own branch.
 
 ## Instructions
 
-1. Implement the fix — minimal diff, follow existing patterns, comments only for non-obvious logic;
-   never an issue number, a date, or history in a source comment (those go in the commit message and the PR)
+1. Implement the fix — minimal diff, follow existing patterns and these rules: {code-craft}
 2. Write a regression test in tests/bugs/ or tests/diagnostics/ or tests/language-feature/
 3. Build: use build reference above
 4. Validate: run regression test + original reproducer. Do NOT run full test suite — the orchestrator runs it on the winning strategy only
@@ -437,4 +436,5 @@ tests/                     # Regression test (committed)
 
 ## Terminology
 
-Use the shared glossary in `skills/slang-glossary/` (start at `GLOSSARY-MAP.md`). Write the canonical term in prose and put a code identifier in backticks only when the identifier itself is meant. Never write a spelling the glossary lists under _Avoid_; the STE checker reports the unconditional ones. When a concept has no entry yet, use the word the surrounding code and docs use and say so in the PR text.
+Use the terms of the `slang-glossary` skill. The STE checker reports its unconditional Avoid
+spellings.

@@ -67,13 +67,13 @@ version.
 | `slang-investigate` | Root cause investigation: classify, trace, design context | slang-build, slang-run-tests |
 | `slang-create-issue` | Issue/PR templates, commit rules | *(standalone)* |
 | `slang-ste-writing` | Simple Technical English rules (an ASD-STE100 subset) for PR text, issues, comments, posts and docs; `scripts/ste_check.py` reports findings | *(standalone)* |
-| `slang-pr-create` | PR creation workflow for Slang repositories: upstream-default target resolution, dirty-worktree check, default branch detection, short PR description plus detailed comment, gh command | *(standalone)* |
-| `slang-fix-bug` | Bug fix workflow: intake, investigation, parallel fix exploration | slang-investigate, slang-build, slang-run-tests, slang-write-test |
-| `slang-review-pr` | PR review: evaluate approach, address feedback, manage threads | slang-build |
+| `slang-pr-create` | PR creation workflow for Slang repositories: upstream-default target resolution, dirty-worktree check, default branch detection, short PR description plus detailed comment, gh command | slang-code-writer |
+| `slang-fix-bug` | Bug fix workflow: intake, investigation, parallel fix exploration | slang-investigate, slang-build, slang-run-tests, slang-write-test, slang-code-writer |
+| `slang-review-pr` | PR review: evaluate approach, address feedback, manage threads | slang-build, slang-code-writer |
 | `slang-analyze-coverage` | Coverage analysis: gap identification, test value scoring | slang-write-test |
 | `slang-test-feature` | End-to-end orchestrator: research, plan, parallel agents | slang-build, slang-run-tests, slang-write-test, slang-create-issue |
 | `slang-evaluate-session` | Post-session skill effectiveness review | *(standalone)* |
-| `slang-pr-resolve-comments` | Resolve PR review feedback: LLM threads, CI failures, rebase conflicts | *(standalone)* |
+| `slang-pr-resolve-comments` | Resolve PR review feedback: LLM threads, CI failures, rebase conflicts | slang-code-writer |
 | `slang-pr-report` | Read-only, gh-only escalation report of open PRs needing human attention: per-source lifecycle-stage derivation, assignee-grouped (with an Unassigned group), optional Discord/Slack mentions | *(standalone)* |
 | `slang-release` | Write-heavy release engineering: update SPIRV-Tools/Headers submodules and integrate GitHub releases into the internal GitLab forks (the slang + slang-rhi + slangpy OptiX triad). Confirms before destructive force-pushes. | *(standalone)* |
 

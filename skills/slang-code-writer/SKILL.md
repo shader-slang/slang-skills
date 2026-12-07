@@ -1,385 +1,238 @@
 ---
 name: slang-code-writer
 license: MIT
-description: "Implement changes in the Slang compiler. Edit code, write tests, format, commit."
+description: "Implement changes in the Slang compiler: edit code, write tests, format, commit. Owns the code-craft rules for code, comments, diagnostics and review replies."
 provides: [code.read, code.edit, test.gen]
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob
 ---
 
 ## From project
 
-Drawn from `shader-slang/slang` repository guidance: `AGENTS.md`, `CLAUDE.md`,
-`CONTRIBUTING.md`, and `.github/copilot-instructions.md`. When working inside the Slang
-repository, also consult any repository-local skills under `.claude/skills/` if the user's workflow
-matches one of those skills.
+Drawn from `shader-slang/slang` repository guidance: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`,
+and `.github/copilot-instructions.md`. Inside the Slang repository, also use the repository-local
+skills under `.claude/skills/` when the workflow matches one of them.
 
 ## Project layout
 
-Slang is a shading-language compiler and runtime implemented primarily in C++20 and built with
-CMake.
-
-Key directories:
-
-- `source/`: core implementation, including `source/slang/`, `source/core/`,
-  `source/compiler-core/`, and tools like `source/slangc/`.
-- `include/`: public API headers.
-- `prelude/` and `source/standard-modules/`: standard/prelude headers.
-- `tests/`: test suites grouped by feature or target.
-- `tools/`: test infrastructure and developer tools.
-- `docs/`: documentation.
-- `examples/`: runnable samples.
-- `cmake/`: CMake helpers.
-- `external/`: vendored dependencies.
+Slang is a shading-language compiler and runtime in C++20, built with CMake. `source/` holds the
+implementation (`source/slang/`, `source/core/`, `source/compiler-core/`, tools such as
+`source/slangc/`). `include/` holds the public API headers, `prelude/` and
+`source/standard-modules/` the prelude and standard modules, `tests/` the tests grouped by feature
+or target, and `tools/` the test infrastructure. `docs/`, `examples/`, `cmake/` and `external/`
+hold the documentation, samples, CMake helpers and vendored dependencies.
 
 ## WSL and Windows tooling
 
-When working in this repository from WSL on Windows, use Windows-native developer tools by default
-unless the user explicitly asks for the WSL/Linux version.
+From WSL on Windows, use the Windows-native tools unless the user asks for the WSL ones:
 
-- Use `git.exe`, not bare `git`. These worktrees use Windows path conventions; WSL Git can corrupt
-  or misinterpret worktree state, and Windows Git has much better file I/O performance on this
-  checkout.
-- When invoking CMake for Windows-hosted builds, use `cmake.exe`, not bare `cmake`, so Visual Studio
-  presets and toolchains are found correctly.
-- Use `gh.exe` instead of bare `gh` when GitHub CLI commands need to share the same Windows-native
-  Git and credential context.
-- Convert WSL paths before passing them to Windows tools, for example `wslpath -w "$path"`. Convert
-  paths printed by Windows tools back before using them in shell commands, for example
-  `wslpath -u "$win_path"`.
-- If a required `.exe` tool is unavailable, stop and report it instead of silently falling back to
-  the WSL/Linux tool.
+- `git.exe`, not `git`. WSL Git can corrupt these worktrees, and Windows Git is faster on them.
+- `cmake.exe` for Windows-hosted builds, so that CMake finds the Visual Studio presets.
+- `gh.exe`, so that GitHub commands share the Windows Git credentials.
 
-## Build and test workflow
+Convert a path with `wslpath -w "$path"` before you give it to a Windows tool, and with
+`wslpath -u "$win_path"` before you use it in the shell. If a required `.exe` tool is missing, stop
+and report it. Do not fall back to the WSL tool.
 
-Slang build setup is platform-specific, especially under WSL. For compiler builds, use the
-`slang-build` skill from `shader-slang/slang-skills` instead of following hard-coded generic CMake
-commands. If the skill is unavailable because skills cannot be installed or network access is
-limited, use `docs/building.md` as the fallback build reference.
+## Build and test
 
-Examples:
+Build with the `slang-build` skill, not with generic CMake commands: for example
+`/slang-build build debug`, `/slang-build rebuild debug`,
+`/slang-build configure releasewithdebug` or `/slang-build clean`. Do not infer WSL build commands
+from Linux instructions. If the skill is not available, use `docs/building.md`.
 
-- `/slang-build build debug`: build the Debug configuration.
-- `/slang-build rebuild debug`: discard the existing build directory and rebuild Debug.
-- `/slang-build configure releasewithdebug`: configure an optimized build with symbols.
-- `/slang-build clean`: rename and remove the existing build directory.
+Run tests from the repository root with the `slang-test` of the configuration you built, for
+example `build/Debug/bin/slang-test tests/diagnostics/my-test`, or
+`build/Release/bin/slang-test -use-test-server -server-count 8` for a parallel run. Windows-hosted
+builds use the `.exe` suffix. Write tests with the `slang-write-test` skill. Unit tests live under
+`tools/slang-unit-test` and use `SLANG_UNIT_TEST(name)`.
 
-Do not infer WSL build commands from generic Linux instructions. Follow the platform detection,
-host-tool selection, CMake preset choice, and clean-build steps defined by the skill.
+## Include paths
 
-After building, run tests from the repository root using the generated `slang-test` binary in the
-directory for the selected configuration:
+`source/` is on the include path, so new code includes cross-module headers by direct path:
+`#include "core/slang-string.h"`, not `#include "../core/slang-string.h"`. Existing relative
+includes stay, unless the file is already being substantially changed for another reason.
 
-- `build/Debug/bin/slang-test`: run the Debug test suite.
-- `build/RelWithDebInfo/bin/slang-test -use-test-server -server-count 8`: run optimized tests with
-  symbols in parallel using test servers.
-- `build/Release/bin/slang-test -use-test-server -server-count 8`: run Release tests in parallel
-  using test servers.
+## Formatting and naming
 
-On Windows-hosted builds, use the `.exe` suffix if that is the generated binary name.
+Follow `docs/design/coding-conventions.md`:
 
-## Include path conventions
+- Run `./extras/formatting.sh` before you commit. It applies `.clang-format` and `.editorconfig`:
+  four-space indents, Allman braces, 100 columns, left-aligned pointers, a final newline.
+- Do not use STL containers, iostreams, RTTI, or exceptions for ordinary errors. Include
+  `<stdio.h>`, not `<cstdio>`.
+- Types are `UpperCamelCase`, values `lowerCamelCase`, macros `SLANG_SCREAMING_SNAKE`. Globals take
+  a `g` prefix, static members `s`, constants `k`, members `m_`, private member functions `_`, and
+  pointer or reference parameters `in`, `out` or `io` for their direction. There are no type
+  prefixes such as `p` for pointers.
+- Array initializer lists have a trailing comma.
+- A Boolean name is a proposition (`isEnabled`, `hasLayout`), not a verb phrase (`enable`). Every
+  `bool` member has a default initializer.
 
-Prefer direct paths over relative traversal in `#include` directives. The `source/` directory is on
-the compiler include path, exposed by the `core` CMake target, so cross-module headers are reachable
-without `../`:
+## Code craft
+
+These rules apply to code, comments, diagnostics, review replies and PR text. Other skills point
+here and do not repeat them.
+
+### Design
+
+1. **Fix the cause where it starts.** When a later phase meets a wrong shape, fix the phase that
+   made it. Handle the whole class of inputs and their siblings, not only the case that failed. The
+   front end decides semantic validity, target support and layout. IR passes do not validate user
+   code.
+2. **Assert what cannot happen.** If the design says a shape cannot occur, assert it
+   (`SLANG_RELEASE_ASSERT` for out-of-contract input). Do not return a default or write a branch
+   for it. A shape that a user can write gets a diagnostic. A non-obvious assertion has a one-line
+   reason.
+3. **Write each piece of logic once.** Repeated logic moves into one documented routine. Use the
+   existing helper or mechanism; look in `slang-ast-type.h`, `slang-ir-util.h` and the `*-util.h`
+   headers first. A mapping or classification lives in one place, and a branch that a refactor
+   made unreachable is deleted. A new kind of construct gets the same infrastructure as its peers,
+   such as its own visitor. A routine has one purpose: a parameter that the routine tests to
+   choose its path means two routines. A helper that encodes one pass's policy lives in that pass.
+4. **Put meaning in types.** Distinct cases are distinct types, enums or optionals, not flags,
+   sentinel values or names. IR facts are attributes or decorations, not extra positional operands.
+   A value has one AST, IR or `Val` representation, asserted where it is built; a second spelling
+   breaks `equals` and deduplication. Unordered key-to-value data, such as witness-table entries,
+   is read by key, never by position.
+5. **Names say exactly what the thing is.** A routine is named for its behavior, not for the case
+   that motivated it. Use the project's established term (see Terminology). `get` cannot fail;
+   `find` and `tryGet` can.
+6. **Keep control flow flat.** Put the early-outs first. One condition goes in each `if`. Give a
+   value a name once and test the name; do not repeat a sub-expression inside and around a
+   condition. Write the common case as the straight path. Each early-out asserts its precondition
+   or has a comment that says when the case occurs and why the handling is correct.
+7. **Change only what was asked.** One PR solves one problem: a fix, a new restriction and an
+   extension go in separate PRs, and a breaking change waits for a maintainer decision. Other
+   problems go to a follow-up issue. Code that you move or rewrite meets the current standards,
+   names included. Do what a reviewer asked and what your reply promised.
+
+### Comments and text
+
+Comments, diagnostics, review replies and PR text describe; they do not give orders (see the text
+types in `slang-ste-writing`).
+
+8. **A doc comment states the contract.** It says what the declaration is or does and what it
+   promises. It does not say how it is implemented, who calls it, or which pass makes its input.
+   Write a one-line brief, a blank line, then the details. It goes on the declaration only, not
+   again on the definition. Implementation notes go inside the body; the comment directly above a
+   declaration is its doc comment.
+9. **An implementation comment explains the why.** It states the problem, the strategy, and why
+   the strategy is better than the reasonable alternatives. It does not include issue numbers, PR
+   numbers, dates or the history of the change. It uses the present tense and the authorial "we",
+   and it reads correctly without the PR. A comment that no longer matches the code is a defect.
+10. **Every statement is precise and true.** Do not justify a behavior with `as in C++` or
+    `as DXC does`. Only an actor can act: write "the compiler rejects", not "the language rejects".
+    Do not put an untested claim in a reply.
+11. **A diagnostic says what is wrong.** It names the construct that caused the problem. It does not
+    give commands, rationale, or references to other languages, flags or file extensions. A new
+    restriction on code that compiled before starts as a warning. The parser diagnoses only syntax.
+
+Consider this example:
 
 ```cpp
-// Preferred in new code
-#include "core/slang-string.h"
-#include "compiler-core/slang-source-loc.h"
+/// Find the layout that the front end attached to a function.
+///
+/// Returns null when `func` is not an entry point.
+IRLayout* findEntryPointLayout(IRFunc* func);
 
-// Existing code still uses the relative form; do not change it purely for style
-#include "../core/slang-string.h"
-#include "../compiler-core/slang-source-loc.h"
+// In a pass that visits only entry points:
+// The front end lays out every entry point, so a missing layout is a compiler bug.
+auto layout = findEntryPointLayout(entryPoint);
+SLANG_ASSERT(layout);
+// We split the varyings after layout rather than during lowering, so the split uses the final
+// offsets of the target.
 ```
 
-New files should use direct paths. Existing files need not be converted purely for style, but may be
-opportunistically updated when the file is already being substantially modified for other reasons.
+A diagnostic reads `'static' is not allowed on a variable declared in a condition`, not
+`remove 'static' from the condition variable, as in C++`.
 
-## Code style
-
-Follow Slang coding conventions (`docs/design/coding-conventions.md`):
-
-- Use four-space indentation for C, C++, headers, and Slang files.
-- Run `./extras/formatting.sh` before committing to apply rules from `.clang-format` and
-  `.editorconfig`.
-- Follow Allman braces, a 100-column limit, left-aligned pointers, and final newlines.
-- Avoid STL containers, iostreams, RTTI, and exceptions for ordinary errors.
-- Use `<stdio.h>` rather than `<cstdio>`.
-- Types: `UpperCamelCase`. Values: `lowerCamelCase`. Macros: `SLANG_SCREAMING_SNAKE`.
-- Globals: `g` prefix. Static class members: `s` prefix. Constants: `k` prefix. Members: `m_`
-  prefix. Private member functions: `_` prefix.
-- Do not use type-based prefixes such as `p` for pointers.
-- Function params: `in`, `out`, or `io` prefix for pointer/reference direction.
-- Prefer trailing commas in array initializer lists.
-- Function names should reflect the nature of the behavior they implement, including important
-  return-type or reference semantics, rather than the narrow use case that motivated the function.
-- Boolean names read as propositions or predicates (`isEnabled`, `shouldEmit`, `hasLayout`), never
-  as imperative verb phrases that look like procedures (`enable`, `emitValue`). Every `bool` member
-  gets a default initializer at its declaration, so a new or edited constructor cannot leave it unset.
-- A helper whose criteria are one pass's policy lives in that pass, not in a shared utility header.
-  A helper in a shared header does exactly what its name says, for every caller.
-- Use the codebase's current terminology. When a term is marked deprecated in the design docs or by
-  a maintainer, do not introduce or spread it; use the replacement.
-- When a change already touches a misnamed declaration and all of its call sites, rename it.
-- Model a behavior that downstream code must honor as its own representation (a distinct type or
-  opcode), not as a value tucked into an existing field that every consumer has to inspect.
-
-## Comments and explanations
-
-Comments should explain why code exists and should help reviewers understand the invariant being
-maintained.
-
-- Comment functions in complete sentences: what the function does first, then why if non-obvious.
-  Include a concrete example for non-trivial logic.
-- Use conversational examples in code comments and PR descriptions. Prefer "Consider this example:"
-  followed by the relevant user code over abstract labels such as "Full source shape", "AST trace",
-  or "IR trace".
-- After the example, explain what happens step by step in natural prose: which producer creates the
-  AST/IR/value shape, what invariant this code preserves, and which downstream consumer relies on
-  it. Include enough original user code for the example to be understood without reconstructing the
-  surrounding program from memory.
-- State the implicit contract: assumptions or preconditions, the source of truth or existing
-  mechanism being relied on, and why the code sits at this layer.
-- Use existing codebase terminology and names. Do not invent new terms for concepts that already
-  have names in nearby code, generated modules, diagnostics, IR ops, or design docs.
-- Keep comments synchronized with nearby control flow. If a new block runs before the old fallback,
-  update surrounding comments so they describe the order the reader sees in the code.
-- Comment only when it adds value: non-obvious intent, an invariant, a subtle edge case, the
-  spec it satisfies. Never an issue or PR number, a date, or the history of the code: a comment
-  documents the code as it stands, and references belong in the commit message and the PR. A
-  comment that paraphrases the next line is noise; prefer clearer code over a comment. One or two
-  lines at the point that needs it, no banners, no changelog narration, no "added by" markers.
-- A documentation comment on a declaration states what the thing is and its contract. An
-  implementation comment states the approach. Neither records what the code is not, what it used to
-  be, or which other design was rejected.
-- Commit message and code comment serve different readers. The commit message records what changed
-  and why; a comment documents the code as it stands now. Never move commit-message prose
-  (before/after, "fixes X") into source, and never leave a comment that only makes sense while
-  reviewing this diff. Fresh-reader test: would someone seeing this code with no PR be confused
-  without it? If not, delete it.
-- Design rationale goes in the PR's explanation comment (`/explain-diff-html`), not in source and
-  not in the PR description.
-- Declarative voice, authorial "we": "We cache the declared mode because…", not "Cache the mode…".
-- Contracts live on the declaration: state preconditions where a function is declared and assert
-  them; do not narrate where a routine is called from inside its body. Rationale for a mechanism
-  goes on the type or attribute that embodies it, not inside one function that happens to use it.
-- Flat control flow: handle the early-out cases first and return. Name a repeated predicate the
-  second time it appears, as a helper next to the type it tests.
-
-## Review conventions
-
-Recurring review feedback distilled into rules:
-
-- Reuse before you write. Check shared headers such as `slang-ast-type.h`, `slang-ir-util.h`, and
-  the `*-util.h` files for existing helpers before adding one.
-- When logic is genuinely new, extract it into a named, documented helper rather than an inline
-  lambda or long inline block.
-- Keep one source of truth for a mapping or classification, and delete any branch or fallback a
-  refactor makes unreachable.
-- Do not create a second AST/IR/`Val` representation of a value that already has one; multiple
-  spellings break `equals`, identity checks, and deduplication. Assert invariants at construction
-  sites.
-- Use `SLANG_RELEASE_ASSERT` on out-of-contract input instead of silently returning a default.
-- An assertion of a non-obvious invariant carries a one-line reason. An early-out that returns a
-  default for a shape the function must never see is a defect, not caution: assert the shape, or
-  explain in the comment why it arises and why the chosen handling is right.
-
-## Shell script compatibility
-
-Scripts under `extras/` and other repository shell scripts must run on bash 3.2, the version Apple
-ships as `/bin/bash` on macOS.
-
-Avoid bash 4+ features such as:
-
-- `${var,,}` or `${var^^}` case conversion.
-- Associative arrays (`declare -A`).
-- `mapfile` or `readarray`.
-- Namerefs (`local -n`).
-- Negative array indices.
-
-Prefer portable equivalents, for example lowercase with `tr '[:upper:]' '[:lower:]'`. Validate
-scripts with `bash -n script.sh` under the system bash.
-
-## Testing guidelines
-
-Add tests near related coverage in `tests/`.
-
-Slang tests use leading directives such as `//TEST(smoke):SIMPLE:`. Use `//DISABLE_TEST` only with a
-clear reason. For targeted runs, pass a prefix, for example:
-
-```bash
-build/Debug/bin/slang-test tests/diagnostics/my-test
-```
-
-Unit tests live under `tools/slang-unit-test` and typically use `SLANG_UNIT_TEST(name)`.
-
-Common no-GPU patterns:
-
-```slang
-//TEST:COMPARE_COMPUTE(filecheck-buffer=CHECK):-cpu -output-using-type
-// ... shader code ...
-//CHECK: expected_output
-```
-
-```slang
-//TEST:INTERPRET(filecheck=CHECK):
-void main()
-{
-    //CHECK: hello!
-    printf("hello!");
-}
-```
-
-Diagnostic tests verify compiler errors:
-
-```slang
-//DIAGNOSTIC_TEST:SIMPLE(diag=CHECK):-target spirv
-int foo = undefined;
-//CHECK: E01234
-//CHECK:  ^^^^^^^^^ error
-```
-
-## Public API constraints
-
-All files under `include/` are public API. Changes must preserve binary and source compatibility for
-callers compiled against older versions of the header.
-
-Enums:
-
-- Never insert a new enumerator in the middle of an existing enum.
-- Always append new enumerators immediately before the terminal count/sentinel member, assigning an
-  explicit integer value when appropriate.
-- Removed enumerators should be renamed to `REMOVED_<Name>` and keep the original integer value.
-  Never reuse a retired integer.
-
-COM-style interfaces:
-
-- Never reorder virtual methods.
-- Never change a virtual method's signature.
-- Never insert a new virtual method in the middle of an interface; append only at the end.
-- Never remove a virtual method; replace its body with a stub such as `SLANG_E_NOT_IMPLEMENTED` and
-  keep the declaration in place.
-- Prefer a new derived/versioned interface with its own UUID when extending public COM interfaces
-  that clients may implement or query by UUID.
-
-## Problem-solving methodology
+## Problem-solving method
 
 Follow the principled path, not the minimal-edit-distance path.
 
-- Fix root causes, not symptoms. A bug surfacing in emit/codegen is usually caused upstream by an IR
-  pass, lowering, type legalization, specialization, or the AST/IR representation.
-- Question every change. If you cannot name a test that fails without a change, it probably should
-  not exist. Ask whether the problem is telling you the direction or representation is flawed.
-- Do not mask. A guard, null-check, or special case that papers over malformed AST/IR/witness-table
-  data is a band-aid hiding a representation bug. Make the representation correct so consumers stay
-  simple.
-- Interrogate the input shape. For any code that handles a particular AST node, IR inst, witness,
-  type, or similar shape, ask whether that shape is correct and principled, or whether the upstream
-  producer should be fixed. Handle it locally only when the shape is genuinely valid input.
-- Address conceptually unordered key-to-value data, such as witness-table or interface requirement
-  entries, by role/key, never by position/index.
-- Keep a working log while investigating: the problem and motivating example, cascading issues, the
-  fix chosen for each and why it is principled, and rejected alternatives. Distill this into the PR
-  description; do not commit the scratch log.
+- If you cannot name a test that fails without a change, remove the change. Ask whether the failure
+  shows that the direction or the representation is wrong.
+- When code handles a particular AST, IR, witness or type shape, ask whether that shape is correct
+  or its producer must change. Handle it here only when it is valid input, and give the answer in
+  the Process report of the PR.
+- Keep a scratch log while you work. It records the problem with a motivating example, the chain of
+  fixes, why each fix is principled, and the rejected alternatives. Distill it into the PR
+  description. Do not commit it.
 
-## Self-review for unprincipled changes
+## Self-review
 
-Before finalizing a non-trivial compiler change, review the diff for signs that the fix is
-compensating for a bad AST/IR/`Val`/witness representation. Treat the following patterns as
-high-risk until you can prove they are the right layer:
+Before you finish a non-trivial compiler change, list every new helper, default branch and special
+case in the diff. Each of these is suspect until you show that it sits at the right layer:
 
-- A new custom equivalence relation over `DeclRef`, `Val`, `Type`, `Witness`, or IR shapes, such as
-  recursive helpers named like `are...Equivalent`, `does...Match`, or `try...Match`. First ask why
-  normal `substitute`, `resolve`, `getCanonicalType`, `equals`, or an existing canonical builder
-  does not already make the two values identical.
-- A new helper, fallback, or `try...` function that exists only to make one failing test pass. Audit
-  every new helper, even small ones: if it redoes substitution, resolution, AST copy, generic
-  solving, lookup, or lowering, it is probably hiding the actual invariant break.
-- Code that converts checked semantic data back into syntax, such as rebuilding an `Expr` or
-  `TypeExp` from a `Val`, `Type`, `DeclRef`, or witness. The checked semantic field should usually
-  remain the source of truth.
-- Code that walks arbitrary operand graphs, substitution chains, witness chains, lookup paths, or
-  IR users to rediscover context such as generic arguments, requirement keys, canonical paths, or
-  parent declarations. The producer should usually store or construct the canonical form directly.
-- Lowering, emit, specialization, typeflow, or backend logic that patches a malformed AST/IR shape
-  from an earlier phase. These consumers should be simple; if they need front-end-specific
-  knowledge of a representation accident, trace the producer instead.
-- Hardcoded knowledge of particular `DeclRef` subclasses, builtin magic type names, generic
-  argument indices, witness-table entry order, or nested-vs-flat specialization shape. Such code
-  needs a strong invariant and should usually live at a canonical construction boundary.
-- Guards that silently return a default value for an impossible shape. Use an assertion when the
-  shape is truly out of contract; otherwise explain why the shape is valid input and add coverage.
+- A custom equivalence over `DeclRef`, `Val`, `Type`, `Witness` or IR shapes (`are...Equivalent`,
+  `does...Match`, `try...Match`). Ask why `substitute`, `resolve`, `getCanonicalType`, `equals` or
+  a canonical builder does not already make the values identical.
+- A helper or `try...` function that redoes substitution, resolution, AST copy, generic solving,
+  lookup or lowering to make one test pass.
+- Code that rebuilds syntax (`Expr`, `TypeExp`) from checked semantic data. The checked field is the
+  source of truth.
+- Code that walks operand graphs, substitution or witness chains, lookup paths or IR users to
+  rediscover generic arguments, requirement keys or parent declarations. The producer stores the
+  canonical form.
+- Lowering, emit, specialization or backend code that patches a malformed shape from an earlier
+  phase.
+- Hard-coded `DeclRef` subclasses, builtin type names, generic argument indices, witness-table entry
+  order, or nested-versus-flat specialization shape.
 
-Start each review by making a short inventory of every new helper, fallback, and special case in the
-diff. For each flagged change, answer:
+For each one, name the shape and its producer with a concrete example. Decide whether the shape is
+canonical or an accidental spelling, try the producer fix first, and name the existing source of
+truth. Name the test that fails without the change; when practical, revert the change and run that
+test. Prefer an assertion plus a producer fix, or an existing helper. Do not keep a change only
+because tests pass. If it stays, the Process report justifies the shape and the layer with a trace
+from producer to consumer.
 
-1. What exact shape reaches this code? Include a concrete example and the producing function.
-2. Is that shape canonical and intentionally allowed, or an accidental alternative spelling?
-3. If it is accidental, can the producer be fixed so downstream code uses the existing
-   `substitute`/`resolve`/canonicalization path?
-4. What semantic source of truth already exists, and is this code rebuilding syntax or structure
-   from it instead of preserving it?
-5. Which test fails if this change is removed, and does that test prove this layer is responsible?
-   Do the revert drill when practical.
-6. Can the special case be replaced by an assertion plus a producer-side fix, or by reusing an
-   existing helper?
+## Public API constraints
 
-Do not keep a flagged change merely because it makes tests pass. If it remains necessary, the
-`Process report` section of the PR description must justify why this input shape is valid and why
-this layer owns the logic, with a code trace from producer to consumer.
+Everything under `include/` is public API. A change keeps binary and source compatibility for
+callers built against older headers.
+
+- Enums: never insert an enumerator in the middle. Append it before the terminal count or sentinel
+  member, with an explicit value when appropriate. Rename a removed enumerator to `REMOVED_<Name>`
+  and keep its value; never reuse a retired value.
+- COM-style interfaces: never reorder virtual methods, change their signatures, insert one in the
+  middle, or remove one. Append new methods at the end. A removed method keeps its declaration with
+  a stub body such as `SLANG_E_NOT_IMPLEMENTED`. To extend an interface that clients may implement
+  or query by UUID, prefer a new derived or versioned interface with its own UUID.
+
+## Shell scripts
+
+Scripts under `extras/` and other repository shell scripts run on bash 3.2, the `/bin/bash` of
+macOS. Do not use `${var,,}` or `${var^^}`, `declare -A`, `mapfile` or `readarray`, `local -n`, or
+negative array indices. Use portable forms such as `tr '[:upper:]' '[:lower:]'`, and check each
+script with `bash -n script.sh` under the system bash.
 
 ## Development workflow
 
-Adding a new language feature usually involves:
+A new language feature usually touches the lexer (`source/compiler-core/slang-lexer.cpp`), the
+parser (`source/slang/slang-parser.cpp`), semantic checking (`source/slang/slang-check-*.cpp`),
+lowering to IR and IR passes (`source/slang/slang-lower-to-ir.cpp`, `source/slang/slang-ir-*.cpp`),
+each target emitter (`source/slang/slang-emit-*.cpp`), and tests under `tests/`.
 
-1. Update lexer for new tokens (`source/compiler-core/slang-lexer.cpp`).
-2. Extend parser for new syntax (`source/slang/slang-parser.cpp`).
-3. Add semantic analysis (`source/slang/slang-check-*.cpp`).
-4. Implement IR generation (`source/slang/slang-ir-*.cpp`).
-5. Add code generation for each target backend (`source/slang/slang-emit-*.cpp`).
-6. Write comprehensive tests under `tests/`.
+- A new IR instruction goes in `source/slang/slang-ir-insts.lua`, with a stable ID in
+  `source/slang/slang-ir-insts-stable-names.lua`; the build regenerates the C++.
+- A new built-in function or type goes in the matching `source/slang/*.meta.slang` file.
+- A new target gets its own emitter in `source/slang/slang-emit-*.cpp`.
 
-Other common tasks:
+## Commits and PRs
 
-- Adding an IR instruction: update `source/slang/slang-ir-insts.lua`, then regenerate generated
-  sources as required by the build.
-- Adding a built-in function: add it to the appropriate module in `prelude/`.
-- Adding a new target: implement the relevant emitter in `source/slang/slang-emit-*.cpp`.
+- Use a short imperative commit subject, for example `Reject invalid descriptor heap access`. Do
+  not mention Claude in commit messages.
+- Keep PRs small and based on `master`. A PR needs passing workflows, review approval, and a
+  `pr: non-breaking` or `pr: breaking change` label.
+- For formatting failures, run the hooks from `./extras/install-git-hooks.sh` or comment `/format`
+  on the PR.
+- Write the PR description in the five-part format of `slang-pr-create`: Motivation, Proposed
+  solution, Change summary, Concepts and vocabulary, Process report.
 
-## Commit and PR workflow
-
-- Use short, imperative commit subjects, for example `Reject invalid descriptor heap access`.
-- Do not mention Claude in commit messages.
-- Keep PRs small and based on `master`.
-- PRs require passing workflows, review approval, and a `pr: non-breaking` or `pr: breaking change`
-  label.
-- For formatting failures, run installed hooks from `./extras/install-git-hooks.sh` or request the
-  format bot with `/format`.
-
-Write PR descriptions in this five-part format:
-
-1. **Motivation** - the problem, with a concrete example or motivating test case.
-2. **Proposed solution** - the approach and why it is principled.
-3. **Change summary** - the files/areas touched and what each does.
-4. **Concepts and vocabulary** - a short glossary between the change summary and the process
-   report. Restate only codebase-specific or subtle terms the report relies on.
-5. **Process report** - explain every change with a logical reason. For a cascading issue, describe
-   the issue with its motivating test case and justify the fix with a code trace naming the exact
-   functions or IR instructions involved. For any change that handles, guards, or special-cases a
-   particular input shape, answer whether that shape is correct and principled or whether its
-   producer should have been fixed.
-
-Write for a reviewer without the full context in their head. Use the same conversational style
-expected in code comments: start from a concrete user-code example, include the full relevant
-snippet rather than just a type or function name, and explain the logical steps in order. Say what
-the compiler builds, how that representation flows through named functions or IR instructions, and
-why the chosen fix preserves the invariant. Avoid terse headings like "AST trace"; make the prose
-read like an explanation to a reviewer who is learning the scenario for the first time.
-
-**Autonomy:** Proceed through format, test, and commit without asking for confirmation. Only stop
-and notify the user if tests fail and the failure is not self-fixable.
+**Autonomy:** Proceed through format, test, and commit without asking for confirmation. Stop and
+notify the user only if tests fail and you cannot fix the failure.
 
 ## Terminology
 
-Use the shared glossary in `skills/slang-glossary/` (start at `GLOSSARY-MAP.md`). Write the canonical term in prose and put a code identifier in backticks only when the identifier itself is meant. Never write a spelling the glossary lists under _Avoid_; the STE checker reports the unconditional ones. When a concept has no entry yet, use the word the surrounding code and docs use and say so in the PR text.
+Use the terms of the `slang-glossary` skill. The STE checker reports its unconditional Avoid
+spellings.

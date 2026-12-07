@@ -60,10 +60,12 @@ $script:AgentsInstallDir = Join-Path $env:USERPROFILE ".claude\agents"
 
 # Dependency map (skill -> list of required skills)
 $script:Dependencies = @{
-    'slang-fix-bug'          = @('slang-investigate', 'slang-build', 'slang-run-tests', 'slang-write-test')
+    'slang-fix-bug'          = @('slang-investigate', 'slang-build', 'slang-run-tests', 'slang-write-test', 'slang-code-writer')
     'slang-analyze-coverage' = @('slang-write-test')
     'slang-test-feature'     = @('slang-build', 'slang-run-tests', 'slang-write-test', 'slang-create-issue')
-    'slang-review-pr'        = @('slang-build')
+    'slang-review-pr'        = @('slang-build', 'slang-code-writer')
+    'slang-pr-create'        = @('slang-code-writer')
+    'slang-pr-resolve-comments' = @('slang-code-writer')
     'slang-investigate'      = @('slang-build', 'slang-run-tests')
 }
 

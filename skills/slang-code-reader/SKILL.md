@@ -42,7 +42,7 @@ When investigating code, apply these domain-specific checklists:
 
 **IR correctness**: Verify SSA form (use-def chains, phi nodes). Check pass ordering -- new passes at correct pipeline position. Validate type legalization (mixing data and resources in structs). Check `slang-ir-insts.lua` definitions.
 
-**Security/UB**: Null pointer after `as<T>()` casts, out-of-bounds array access, use-after-free from IR instruction deletion, signed integer overflow, uninitialized variables, input sanitization for paths and preprocessor directives.
+**Security/UB**: An `as<T>()` result that can be null, used without a check or an assertion; out-of-bounds array access, use-after-free from IR instruction deletion, signed integer overflow, uninitialized variables. Hardening against crafted or malicious input is out of scope until the project has a security policy: do not ask for it or add it.
 
 **Test coverage**: Bug fixes must have regression tests. New features need `.slang` test files. Use CPU or INTERPRET directives for no-GPU environments. Verify filecheck patterns, not just compilation.
 

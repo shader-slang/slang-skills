@@ -37,6 +37,8 @@ UNAPPROVED = [
     (r"\bin this section,? we will\b", "delete it"),
     (r"\b(robust|comprehensive|seamless(ly)?|powerful|elegant)\b", "delete it; give the fact it stood for"),
     (r"\bit is (imperative|important|essential) (that|to)\b", "delete it; write the instruction"),
+    (r"\bas (in|with) C\+\+(?!\w)|\bas (DXC|FXC|C\+\+) does\b|\bC\+\+ does it\b", "delete it; give the Slang reason"),
+    (r"\b(to|we|will|must|should|can|then|you) setup\b", "set up (the verb is two words)"),
 ]
 UNAPPROVED_RE = [(re.compile(p, re.IGNORECASE), fix) for p, fix in UNAPPROVED]
 
@@ -203,6 +205,9 @@ def main(argv: list[str]) -> int:
         assert check_text("Compile the module before you call the reflection API. An uncompiled module fails validation.\n") == []
         assert check_text("```\nIt is imperative that x.\n```\n`ensure` is a word.\n") == []
         assert check_text("---\ndescription: It is imperative. A. B. C. D. E. F. G.\n---\nFine.\n") == []
+        f = check_text("The rule holds as in C++. The parser rejects it as DXC does. Then we setup the pass.\n")
+        assert sum("Slang reason" in m for _, m in f) == 2 and any("set up" in m for _, m in f), f
+        assert check_text("The setup step runs C++ code. We set up the pass.\n") == []
         print("ok")
         return 0
     text = sys.stdin.read() if args.stdin or not args.path else open(args.path, encoding="utf-8").read()

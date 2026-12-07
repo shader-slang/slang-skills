@@ -102,25 +102,15 @@ Ask these questions for every non-trivial helper, fallback, or special case in t
    to the motivating case rather than the actual semantics. For example, if a helper named
    `isDifferentiableFunc...` checks a property that is not specific to differentiability, ask for a
    more general name.
-9. Does the code carry the craft maintainers ask for on every agent PR? Raise each of these as a
-   finding with its line: a boolean named as an imperative verb phrase, or a `bool` member without a
-   default initializer; an early-out that returns a default for a shape the function must never
-   see; an assertion with no stated reason; a shared helper that is really one pass's policy;
-   terminology the codebase has marked deprecated; and any issue or PR number, date, or history
-   inside a source comment.
+9. Does the code follow the code-craft rules in `slang-code-writer`? Raise each violation as a
+   finding with its line.
 
 Flag predicate-ladder fixes like `if (A && B && C && D) then do this special thing` unless the PR
-proves that the input shape is valid and this layer owns the behavior. Prefer comments and PR
-descriptions that explain the whole user-code scenario conversationally: "Consider this example:",
-the relevant source snippet, and a step-by-step explanation of what the compiler builds and why the
-fix preserves the invariant.
-
-Also flag any new or changed code comment that a reader might not understand without hidden context.
-A good comment includes enough user code, producer-to-consumer flow, and local invariant for a
-reviewer to understand why the code exists without reconstructing the entire investigation.
-If an explanation uses abstract, hand-wavy terms, or invents terminology that is not defined or used
-elsewhere in the codebase, request clearer wording grounded in existing Slang terms and the concrete
-example.
+proves that the input shape is valid and this layer owns the behavior. Prefer PR descriptions that
+explain the whole user-code scenario conversationally: "Consider this example:", the relevant
+source snippet, and a step-by-step explanation of what the compiler builds and why the fix
+preserves the invariant. If an explanation uses abstract terms, or invents terminology that the
+codebase does not define or use, request wording in existing Slang terms.
 
 ---
 
@@ -277,7 +267,7 @@ Answer these questions:
 For diagnostic-related PRs:
 - Is the error message accurate for all cases where it fires?
 - Could reusing an existing diagnostic code be misleading in the new context?
-- Does the message give actionable guidance to the user?
+- Does the message follow the diagnostic rule in `slang-code-writer`?
 
 ### Step 4: Evaluate Test Coverage
 
@@ -292,27 +282,17 @@ Check that tests cover:
 
 ### Step 5: Evaluate Comments and Explanations
 
-Flag every new or changed code comment, helper comment, and PR-description explanation that a reader
-might not have enough context to understand. Comments should not rely on shorthand labels such as
-"AST trace" or "IR trace" without explanation. Prefer conversational explanations:
+Flag every new or changed comment that breaks the comment rules in `slang-code-writer`, and every
+large body of new logic with no comment that explains it.
 
-1. Start with "Consider this example:" and include the relevant user code.
-2. Explain what the compiler builds step by step, naming the producer functions or passes.
-3. State the invariant being preserved and which downstream consumer relies on it.
-4. Explain why the fix belongs at this layer rather than in an upstream producer or downstream
+Flag every PR-description explanation that needs hidden context from the debugging session, or
+that uses a shorthand label such as "AST trace" without explanation. A good explanation:
+
+1. Starts with "Consider this example:" and includes the relevant user code.
+2. Explains what the compiler builds step by step, naming the producer functions or passes.
+3. States the invariant being preserved and which downstream consumer relies on it.
+4. Explains why the fix belongs at this layer rather than in an upstream producer or downstream
    consumer.
-
-Also flag:
-
-- Large bodies of new logic with no explanation of the invariant or control-flow intent.
-- Explanations that are not self-contained, so the reader needs hidden context from the debugging
-  session to understand them.
-- Comments that talk in abstract or hand-wavy terms instead of grounding the explanation in user
-  code and named compiler concepts.
-- Invented terminology that is not defined locally and is not used elsewhere in the codebase.
-- Process in comments: issue or PR numbers, dates, "before this change", what the code is not or
-  used to be. A documentation comment states the contract, an implementation comment states the
-  approach, and history belongs to source control.
 
 ---
 
@@ -372,12 +352,8 @@ platform-aware build instructions and preset selection.
 ### Step 2: Make Changes
 
 - Fix one concern per commit when possible
-- Follow existing code patterns in the file
-- Add comments only for non-obvious logic
+- Follow existing code patterns in the file and the code-craft rules in `slang-code-writer`
 - For new diagnostics: choose a code number adjacent to related diagnostics
-- When adding or revising explanatory comments, use full-context conversational examples. Include
-  the relevant user code, explain the producer-to-consumer flow step by step, and state why the fix
-  belongs at this layer.
 - Do not implement a narrow `if (A && B && C && D)` workaround just because it satisfies a review
   thread. First confirm the input pattern is valid; otherwise fix the upstream producer or explain
   why the issue needs design discussion.
@@ -444,10 +420,12 @@ If push is rejected (remote has new commits), rebase first:
 
 ### Step 1: Draft replies for each thread
 
-For each thread from Phase 3, prepare a suggested reply. Use these formats:
+For each thread from Phase 3, prepare a suggested reply. Replies follow the code-craft rules in
+`slang-code-writer`: do what was asked, deliver what the reply promises, state no untested claim.
+Use these formats:
 
 - **Implemented**: "[Agent] Applied. <brief description of what changed>. See <commit-hash>."
-- **Out of scope**: "[Agent] Acknowledged. Out of scope for this PR. Will address separately."
+- **Out of scope**: "[Agent] Acknowledged. Out of scope for this PR; tracked in <issue URL>."
 - **Won't fix**: "[Agent] This is intentional because <reason>."
 - **Question answered**: "[Agent] <concise answer>"
 
@@ -503,7 +481,7 @@ Present a concise summary to the user:
 **Optimal?** Yes/No — [1 sentence]
 **Long-term correct?** Yes/No — [1 sentence]
 **Input shape principled?** Yes/No — [is the handled AST/IR/witness/type shape valid, or should a producer change?]
-**Explanation context sufficient?** Yes/No — [whether comments/PR text include enough user-code context and step-by-step flow]
+**Explanation context sufficient?** Yes/No — [whether the PR text has enough user-code context and step-by-step flow, and the comments follow the comment rules]
 
 ## Review Feedback
 
@@ -584,4 +562,5 @@ When iterating:
 
 ## Terminology
 
-Use the shared glossary in `skills/slang-glossary/` (start at `GLOSSARY-MAP.md`). Write the canonical term in prose and put a code identifier in backticks only when the identifier itself is meant. Never write a spelling the glossary lists under _Avoid_; the STE checker reports the unconditional ones. When a concept has no entry yet, use the word the surrounding code and docs use and say so in the PR text.
+Use the terms of the `slang-glossary` skill. The STE checker reports its unconditional Avoid
+spellings.
