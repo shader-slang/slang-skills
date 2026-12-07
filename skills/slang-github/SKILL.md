@@ -32,7 +32,7 @@ git push --tags origin
 1. Fork -> clone -> branch (`feature/description`)
 2. Implement, test, format (`./extras/formatting.sh`)
 3. Push to fork, create PR against `shader-slang/slang:master`
-4. Label: `pr: non-breaking` (default) or `pr: breaking` (ABI/language breaking)
+4. Label: `pr: non-breaking` (default) or `pr: breaking change` (ABI/language breaking)
 5. PR requires review approval + all CI workflows passing
 6. Squash merge -- rewrite final commit message to be descriptive
 
