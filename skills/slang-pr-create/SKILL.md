@@ -58,19 +58,9 @@ in two parts:
 ### Writing style
 
 Write the PR title, the short description, and the detailed comment in Simplified
-Technical English (STE). Load the `slang-ste-writing` skill before you write
-them. Its main limits are:
-
-- Use short sentences: 20 words for an instruction, 25 words for other
-  sentences.
-- Write one topic in each paragraph, with at most 6 sentences.
-- Use the same word for the same thing every time.
-- Use the active voice for instructions.
-- Do not use the words in its "Words we do not use" table (for example,
-  `utilize`, `ensure`, `robust`).
-
-STE also helps with the 1,000-character limit, because short plain sentences
-use fewer characters.
+Technical English (STE). Load the `slang-ste-writing` skill before you write them.
+Short plain sentences also help to stay under the 1,000-character limit. Every
+claim follows the code-craft rules in `slang-code-writer`: precise, true, tested.
 
 After you write the files and before you create the PR, run the checker of that
 skill on both files. Fix each finding, then run the checker again:
@@ -660,10 +650,13 @@ itself correct and principled, or should its producer have been fixed instead? â
 a reviewer can confirm the fix sits at the right layer.]]
 ```
 
-Ground each abstract claim in a concrete example, and wire explanations to the
-source (function name and file, or `file.cpp:line`). Do not include validation
-logs or a `## Test Plan` section. A GitHub comment can hold at most 65,536
-characters; keep the detailed description well below that.
+Write for a reviewer who is new to the scenario. Start from a concrete user-code
+example ("Consider this example:") with the full relevant snippet. Then explain in
+order what the compiler builds and how it flows through named functions or IR
+instructions (function name and file, or `file.cpp:line`). Say why the fix keeps
+the invariant. Do not use terse labels such as "AST trace". Do not include
+validation logs or a `## Test Plan` section. A GitHub comment can hold at most
+65,536 characters; keep the detailed description well below that.
 
 ### Labels
 
@@ -910,4 +903,4 @@ fails, say so and give the retry command.
 
 ## Terminology
 
-Write the PR text in STE (see "Writing style"). Use the shared glossary in `skills/slang-glossary/` (start at `GLOSSARY-MAP.md`). Write the canonical term in prose and put a code identifier in backticks only when the identifier itself is meant. Never write a spelling the glossary lists under _Avoid_; the STE checker reports the unconditional ones. When a concept has no entry yet, use the word the surrounding code and docs use and say so in the PR text.
+Write the PR text in STE (see "Writing style") with the terms of the `slang-glossary` skill. The STE checker reports its unconditional Avoid spellings.

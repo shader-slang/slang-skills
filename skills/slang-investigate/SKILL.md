@@ -157,14 +157,14 @@ Before proposing any fix, answer these questions:
 
 ### Is this the right layer to fix?
 
-**Compiler philosophy**: The Slang compiler is a pipeline of IR passes. Each pass
-has a clear purpose. Keep emission simple — do heavy lifting in IR passes.
+**Compiler philosophy**: The front end decides semantic validity, target support and
+layout. IR passes transform and legalize, and never validate user code. Emission prints.
 
 **Three levels of fix quality** (prefer higher):
 
-1. **Best: Add or extend an IR pass** — If the bug is caused by IR that wasn't
-   transformed into the right shape, the fix belongs in an IR pass, not at the
-   crash site. If no existing pass has the right theme, add a new one.
+1. **Best: Fix the phase that made the wrong shape** — Diagnose invalid code in
+   semantic checking. Fix the lowering or the pass that produced wrong IR. Lower
+   what a target cannot express in an IR pass, a new one if no pass has that theme.
 
 2. **Acceptable: Annotate early, act later** — When a fix needs information from
    an early compiler stage but must act in a later pass, annotate the IR with
@@ -254,7 +254,7 @@ Write `tmp/<issue-repository>-<bug-id>/investigation.md` (or `tmp/<bug-id>/` for
 3. [Location 3]: [brief description]
 
 ## Recommended Approach
-[Which fix location and why, considering the "prefer IR pass" principle]
+[Which fix location and why: the phase that made the wrong shape]
 ```
 
 ### Share investigation (if GitHub issue exists)

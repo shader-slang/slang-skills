@@ -8,17 +8,13 @@ allowed-tools: Read Bash
 
 # Simple Technical English for Slang
 
-Text that other people read is written for the reader. The rules below are the part of ASD-STE100 that fits a compiler project:
-
-- short sentences;
-- one topic per paragraph;
-- the same word for the same thing;
-- active voice for instructions;
-- a short list of words we do not use.
-
-Identifiers, code spans and technical names are exempt from every rule.
+Text that other people read is written for the reader. The rules below are the part of ASD-STE100 that fits a compiler project. Sentences are short, a paragraph has one topic, and one thing has one word. The verb form fits the text type, and the words in the table below are not used. Identifiers, code spans and technical names are exempt from every rule.
 
 Load this skill before you write a PR description, an issue, a comment, a chat post, or a documentation page. On a finished draft, run `scripts/ste_check.py <file>`. It reports; it does not block.
+
+## Text types
+
+Use the command form only in procedures: build steps, how-to steps and skill workflow steps. Source comments, doc comments, diagnostics, review comments and PR text are descriptive: they say what is true and do not give orders. The one-line brief of a doc comment can name the operation (`Parse a condition clause.`). A commit subject and a PR title also use the command form.
 
 ## Limits
 
@@ -64,6 +60,8 @@ Not approved: the `-ing` form outside a technical name, and the perfect tenses (
 | in this section we will | (delete) |
 | robust, comprehensive, seamless, powerful, elegant | (delete; give the fact the adjective stood for) |
 | it is imperative that, it is important to | (delete; write the instruction) |
+| as in C++, as DXC does, C++ does it | (delete; give the Slang reason) |
+| setup (as a verb) | set up |
 
 ## Example
 

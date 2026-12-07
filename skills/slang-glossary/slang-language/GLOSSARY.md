@@ -96,6 +96,10 @@ _Avoid_: implements an interface
 **Requirement**:
 A member an interface demands of conforming types: a method, property, initializer, static constant, or associated type.
 
+**Method**:
+A function declared in a type, an interface, or an extension. It is called on a value of that type, or on the type itself when it is `static`. "Member function" is the C++ term.
+_Avoid_: member function (for a Slang method)
+
 **Associated type**:
 A type-valued requirement, `associatedtype`, that each conforming type supplies, so an interface can name types that differ per implementation.
 

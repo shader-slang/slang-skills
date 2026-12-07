@@ -136,9 +136,7 @@ always create a companion negative diagnostic test that verifies the
 compiler **rejects** constraint violations.
 
 Without the negative test, the constraint could be silently ignored and
-the positive test would still pass. This was flagged in PR review for
-generic typealias tests that only tested valid types but never verified
-that invalid types were rejected.
+the positive test would still pass.
 
 **Pattern**: Create a `-negative` companion file:
 
@@ -217,11 +215,10 @@ outputBuffer[0] = 42.0;
 
 ## Common Test Patterns
 
-### Testing Language Version
+### Pinning the Language Version
+A test of version-dependent behavior pins its version, so a later default change cannot alter it:
 ```slang
-#lang slang 2025
-
-// Modern Slang features here
+#language slang 2025
 ```
 
 ### Multiple Targets
@@ -232,7 +229,9 @@ outputBuffer[0] = 42.0;
 ```
 
 ### Disabled Test
+A disabled test states its reason and links the issue that tracks it:
 ```slang
+// Disabled: the CPU target has no wave intrinsics yet (<issue URL>).
 //DISABLE_TEST:COMPARE_COMPUTE: -cpu
 ```
 
@@ -311,10 +310,9 @@ Before committing any test file, verify:
    actually verifies. If it tests "no applicable generic", name it
    `diagnose-no-applicable-generic.slang`, not `diagnose-existential.slang`.
 
-2. **Comments match code**: Verify all interface names, error codes, and
-   behavior descriptions in comments match the actual code. If a comment
-   says "requires T to conform to IArithmetic" but the constraint is
-   `IValueProvider`, the comment is wrong.
+2. **Comments match code**: The test opens with a comment that says what
+   it tests. All interface names, error codes, and behavior descriptions in
+   comments match the actual code.
 
 3. **No dead code**: Every declared function, struct, or variable must be
    called or used in the test. Remove or exercise unused declarations.
@@ -341,21 +339,22 @@ Before committing any test file, verify:
    target plus `-cpu` as a baseline. Use the platform capabilities table
    in `slang-run-tests` to know which targets run locally vs CI-only.
 
-8. **Run the test**: Every test must pass locally before committing.
+8. **Expectations are checked by hand**: Expected values state the intended
+   semantics; they are not copied from compiler output. CHECK lines cover only
+   the lines that matter (`CHECK-DAG` when order does not matter).
+
+9. **Right file type**: A test of HLSL-dialect behavior is an `.hlsl` file,
+   not a `.slang` file with a source-language override.
+
+10. **Run the test**: Every test passes locally and fails without the change
+    it tests. Runtime inputs come from buffers, so the optimizer cannot fold
+    the tested path away.
 
 ## Troubleshooting
 
-### Test not found
-- Ensure file is under `tests/` directory
-- Check file extension is `.slang`
-
-### FileCheck failures
-- Run with `-v` for verbose output
-- Check exact whitespace and formatting
-
-### GPU tests failing
-- Use `-cpu` for CPU-only testing
-- Check GPU driver availability
+- Test not found: the file must be under `tests/`.
+- FileCheck failures: run with `-v` and check the exact whitespace.
+- GPU tests failing: use `-cpu`, and check GPU driver availability.
 
 ## Additional Resources
 

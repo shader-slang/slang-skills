@@ -104,6 +104,7 @@ Where a brief-supplied Avoid term has count 0 in every set, the row says "brief"
 | space | descriptor set | see above | | |
 | capability requirement | capability (bare) | `capabilit(y\|ies)` | D 592 | canonical `capability requirement` D 6, S 3 |
 | conformance | implements an interface | `implement\w* (the \|an \|a )?interface` | D 18; P 3 lines | spec `declarations.md:319` says a struct "implements the required members"; `conform\w*` D 99, P 72 |
+| method | member function (for a Slang method) | `member functions?` | D 16, S 26 | maintainer review asks for Slang terms over C++ terms; most S hits are C++ member functions |
 | generic | template | `template` | D 16, S 841 | S hits are C++ templates |
 | interface variant | interface-typed value | `interface-typed\|interface type` | D 24, P 21 | spec `interface(-conforming)? variant` P 18 |
 | interface variant | existential value | `existential` | D 38, P 2 | |

@@ -17,28 +17,31 @@ Drawn from: `repos/slang/CLAUDE.md` (documentation sections), `repos/slang/.clau
 - `docs/building.md` -- Build instructions
 - `docs/diagnostics.md` -- Diagnostic test documentation
 - `include/slang.h` -- API documentation (inline comments, ABI-critical)
-- `prelude/` and `*.meta.slang` -- Standard library docs via `@param`, `@remarks`, `@return`, `@example` annotations
+- `prelude/` and `*.meta.slang` -- Core module docs via `@param`, `@remarks`, `@return`, `@example` annotations
 - `external/spec/` -- Language specification and proposals (clone from `https://github.com/shader-slang/spec.git`)
 
 ## Doc style
 
-### API docs (include/slang.h)
+Doc comments follow the doc comment rule in `slang-code-writer`: a one-line brief, a blank line, then the details, on the declaration only. Docs go in the location that matches their type (see above). Committed docs are finished text, with no conversational filler or TODOs.
 
-Comments must match actual behavior. For experimental interfaces, mark with `_Experimental`. New virtual methods only at end of interfaces.
-
-### Standard library (*.meta.slang)
+### Core module (`*.meta.slang`)
 
 ```slang
-/// Description of the function.
+/// One-line brief of what the function does.
+///
 /// @param x First parameter.
 /// @return The result.
 __generic<T : __BuiltinArithmeticType>
 T myFunc(T x);
 ```
 
-### User guide (docs/user-guide/)
+### API docs (`include/slang.h`)
 
-After modifying user guide pages, regenerate the table of contents:
+C-style `/** ... */` comments with `@param`/`@return`/`@remarks` tags. Comments must match actual behavior. Mark experimental interfaces with `_Experimental`. New virtual methods go only at the end of an interface.
+
+### User guide (`docs/user-guide/`)
+
+Markdown with Vitepress front matter. After you add, rename or change pages, regenerate the table of contents:
 
 ```bash
 cd docs && powershell ./build_toc.ps1
@@ -54,14 +57,6 @@ When reviewing or writing docs:
 - If a PR implements a spec proposal from `external/spec/proposals/`, update its status to `Implemented`.
 - Check feature maturity tables in `docs/` if the change affects a support matrix.
 - Notable user-facing changes should appear in the CHANGELOG.
-
-## Output format
-
-- Docs go in the location matching their type (user guide, API inline, design doc — see locations above)
-- User guide pages: Markdown with Vitepress front matter; run `powershell ./build_toc.ps1` to regenerate TOC after adding/renaming pages
-- API comments (`include/slang.h`): C-style `/** ... */` with `@param`/`@return`/`@remarks` tags
-- Standard library (`.meta.slang`): `/// ... @param @return` triple-slash style
-- Do not add conversational filler or TODOs to committed docs — write finished text
 
 ## Documenting new diagnostics
 
