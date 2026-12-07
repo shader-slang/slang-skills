@@ -63,10 +63,12 @@ PREV_AGENT_SOURCES=()
 
 # ─── Dependency map (variable-name encoding for bash 3.2) ──────────────────
 
-DEPS_slang_fix_bug="slang-investigate slang-build slang-run-tests slang-write-test"
+DEPS_slang_fix_bug="slang-investigate slang-build slang-run-tests slang-write-test slang-code-writer"
 DEPS_slang_analyze_coverage="slang-write-test"
 DEPS_slang_test_feature="slang-build slang-run-tests slang-write-test slang-create-issue"
-DEPS_slang_review_pr="slang-build"
+DEPS_slang_review_pr="slang-build slang-code-writer"
+DEPS_slang_pr_create="slang-code-writer"
+DEPS_slang_pr_resolve_comments="slang-code-writer"
 DEPS_slang_investigate="slang-build slang-run-tests"
 
 # ─── Platform detection ─────────────────────────────────────────────────────
