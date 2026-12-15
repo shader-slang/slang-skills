@@ -210,8 +210,9 @@ EXPAND_EXPR='(() => {
   // The count buttons are accordion headers that toggle, and Devin opens some
   // of them by default (a one-bug Bugs list, for example), so a blind click
   // closes a list that is already open and its findings drop out of the page
-  // text. Click only the headers that report themselves closed.
-  btns.filter((b) => /^(\d+\s+(Bugs?|Flags?|Vulnerabilit(y|ies))|No (bugs|flags|vulnerabilities))$/i.test((b.textContent || "").trim()))
+  // text. Click only the headers that report themselves closed. A header of an
+  // analysis older than the head commit reads "Outdated1 Bug".
+  btns.filter((b) => /^(Outdated\s*)?(\d+\s+(Bugs?|Flags?|Vulnerabilit(y|ies))|No (bugs|flags|vulnerabilities))$/i.test((b.textContent || "").trim()))
       .filter((b) => b.getAttribute("aria-expanded") !== "true")
       .forEach((b) => { b.click(); n++; });
   // The narrative under the analysis heading is truncated behind a "Read more"
@@ -263,6 +264,48 @@ agent-browser eval 'document.body.innerText' 2>/dev/null \
   > "$OUT/devin-page.txt"
 agent-browser screenshot "$OUT/devin-screenshot.png" 2>/dev/null || true
 
+# Read each finding's full text. A sidebar row shows only "<title>\n<kind>\n<file:line>";
+# clicking it opens the file at that line with Devin's comment card, whose body continues
+# behind a "Learn more" <details>. The card is found by its title line. A finding whose card
+# does not appear within the time budget keeps an empty body, which the extractor writes as
+# BODY-MISSING. Only rows with text are clicked: a row's "Resolve" and "Copy" icon buttons
+# have none. Writes a JSON list of {cat, title, kind, loc, label, body} to devin-findings.json.
+FINDINGS_EXPR='(async () => {
+  const stop = Date.now() + 20000;
+  const out = [];
+  const heads = Array.from(document.querySelectorAll("button")).filter((b) => /^(Outdated\s*)?\d+\s+(Bugs?|Flags?|Vulnerabilit(y|ies))$/i.test((b.textContent || "").trim()));
+  for (const h of heads) {
+    const cat = /bug/i.test(h.textContent) ? "bugs" : /flag/i.test(h.textContent) ? "flags" : "vulnerabilities";
+    const region = document.getElementById(h.getAttribute("aria-controls") || "");
+    for (const row of region ? Array.from(region.querySelectorAll("button")) : []) {
+      const [title, kind, loc] = (row.innerText || "").split("\n").map((l) => l.trim()).filter(Boolean);
+      if (!kind) continue;
+      const hasTitle = (c) => (c.innerText || "").split("\n").some((l) => l.trim() === title);
+      const until = Math.min(stop, Date.now() + 5000);
+      let card = null;
+      if (Date.now() < until) row.click();
+      while (!card && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 250));
+        card = Array.from(document.querySelectorAll("[data-quote-comment-id]")).find(hasTitle);
+      }
+      let label = "", body = "";
+      if (card) {
+        card.querySelectorAll("details").forEach((d) => { d.open = true; });
+        const lines = card.innerText.split("\n");
+        const at = lines.findIndex((l) => l.trim() === title);
+        label = at > 0 ? lines[0].trim() : "";
+        body = lines.slice(at + 1).join("\n").replace(/\n\s*Learn more\s*\n/i, "\n\n")
+          .replace(/(\n\s*(Copy \w+|Ask Devin|Post to GitHub|Mark resolved)\s*)+$/i, "").trim();
+      }
+      out.push({cat, title, kind, loc: loc || "", label, body});
+    }
+  }
+  return JSON.stringify(out);
+})()'
+agent-browser eval "$FINDINGS_EXPR" 2>/dev/null \
+  | python3 -c "import json,sys; raw=sys.stdin.read().strip(); print(json.loads(raw) if raw.startswith('\"') else raw)" \
+  > "$OUT/devin-findings.json" || true
+
 # Record which commit the analysis covers. The Commits tab lists the PR commits
 # newest first and marks the analysed commit "Current"; when that is not the
 # newest commit, the findings describe an earlier head and the review has to
@@ -297,8 +340,8 @@ agent-browser eval "$FRESHNESS_EXPR" 2>/dev/null \
 # Flags toggle — the 2026 UI has separate "N Bugs" and "N Flags" lines, so
 # we walk both. The split is heuristic (Devin doesn't render machine-readable
 # section markers); it falls back to the full page text if the headers move.
-python3 - "$OUT/devin-page.txt" "$OUT/devin-commit-status.txt" "$OUT/devin-informational.txt" > "$OUT/devin-flags.md" <<'PY'
-import re, sys
+python3 - "$OUT/devin-page.txt" "$OUT/devin-commit-status.txt" "$OUT/devin-informational.txt" "$OUT/devin-findings.json" > "$OUT/devin-flags.md" <<'PY'
+import json, re, sys
 from pathlib import Path
 
 text = open(sys.argv[1]).read()
@@ -379,17 +422,41 @@ if "analysis" not in sections:
     else:
         sections["analysis"] = text.strip()
 
+# Findings read from Devin's comment cards (FINDINGS_EXPR) carry the full body. A
+# category without them keeps its sidebar rows from the page text, which hold only
+# title, kind and location, so it gets the BODY-MISSING marker like an empty body.
+MISSING = "BODY-MISSING: Devin's text could not be read; the title, kind and location are all the page showed."
+try:
+    findings = json.loads(Path(sys.argv[4]).read_text()) if len(sys.argv) > 4 else []
+except (OSError, ValueError):
+    findings = []
+if not isinstance(findings, list):
+    findings = []
+
+def render(cat):
+    items = [f for f in findings if isinstance(f, dict) and f.get("cat") == cat]
+    if not items:
+        rows = sections.get(cat, "(none reported)")
+        return rows if rows == "(none reported)" else rows[:5000] + "\n\n" + MISSING
+    out = []
+    for f in items:
+        kind, label = f.get("kind", ""), f.get("label", "")
+        if label and label.lower() != kind.lower():
+            kind = f"{kind} ({label})"
+        out.append(f"### {f.get('title', '')}\n\n{kind} · {f.get('loc', '')}\n\n{f.get('body') or MISSING}")
+    return "\n\n".join(out)
+
 print("# Devin Review\n")
 if status and status.lower() != "unknown":
     print(f"_Commit status: **{status}**_\n")
 print("## AI Analysis\n")
 print(sections.get("analysis", "")[:5000])
 print("\n## Vulnerabilities\n")
-print(sections.get("vulnerabilities", "(none reported)")[:5000])
+print(render("vulnerabilities"))
 print("\n## Bugs\n")
-print(sections.get("bugs", "(none reported)")[:5000])
+print(render("bugs"))
 print("\n## Flags\n")
-print(sections.get("flags", "(none reported)")[:5000])
+print(render("flags"))
 print("\n## Informational\n")
 print((informational or "(none reported)")[:5000])
 PY
