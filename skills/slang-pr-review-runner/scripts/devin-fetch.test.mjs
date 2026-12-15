@@ -1,11 +1,16 @@
 // Runs the page expressions shipped in devin-fetch.sh (DONE_EXPR, EXPAND_EXPR,
-// FRESHNESS_EXPR) against fake pages, so the test exercises the script's own
-// code and not a copy of it. Run: node devin-fetch.test.mjs
-import {readFileSync} from 'fs';
+// FINDINGS_EXPR, FRESHNESS_EXPR) and its markdown extractor against fake pages,
+// so the test exercises the script's own code and not a copy of it. The findings
+// cases replay devin-fetch.fixture.json, trimmed from live Devin pages.
+// Run: node devin-fetch.test.mjs
+import {spawnSync} from 'child_process';
+import {mkdtempSync, readFileSync, writeFileSync} from 'fs';
+import {tmpdir} from 'os';
 import {dirname, join} from 'path';
 import {fileURLToPath} from 'url';
 
-const sh = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'devin-fetch.sh'), 'utf8');
+const here = dirname(fileURLToPath(import.meta.url));
+const sh = readFileSync(join(here, 'devin-fetch.sh'), 'utf8');
 function expr(name) {
   const m = sh.match(new RegExp(`^${name}='([\\s\\S]*?)'\\n`, 'm'));
   if (!m) { console.error(`could not extract ${name} from devin-fetch.sh`); process.exit(2); }
@@ -58,9 +63,9 @@ clicks = page(`${H}\nAnalysis complete`, [['New analysis 2'], ['View results']],
 check('done: next poll clicks View results once and waits', [eval(DONE), clicks], [false, ['View results']]);
 
 const EXPAND = expr('EXPAND_EXPR');
-clicks = page('', [['1 Bug', 'true'], ['1 Flag', 'false'], ['0 Vulnerabilities', 'true'], ['2 Flags'], ['Post to GitHub'], ['Copy'], ['Read more']]);
+clicks = page('', [['1 Bug', 'true'], ['1 Flag', 'false'], ['0 Vulnerabilities', 'true'], ['2 Flags'], ['Outdated1 Bug', 'false'], ['Post to GitHub'], ['Copy'], ['Read more']]);
 eval(EXPAND);
-check('expand: clicks closed and legacy headers only, never Post to GitHub', clicks, ['1 Flag', '2 Flags', 'Read more']);
+check('expand: clicks closed and legacy headers only, never Post to GitHub', clicks, ['1 Flag', '2 Flags', 'Outdated1 Bug', 'Read more']);
 
 const FRESH = expr('FRESHNESS_EXPR');
 const tab = (rows) => `Description\nDiscussion\n1\nCommits\n${rows.length}\n` + rows.map(([title, sha, current]) =>
@@ -73,6 +78,63 @@ page(`${H}\nCommits\n3\n${H}\nNarrative text`);
 check('freshness: tab did not open, no Current marker', eval(FRESH), 'unknown');
 page(`${H}\n1 Flag`);
 check('freshness: no Commits tab', eval(FRESH), 'unknown');
+
+// A fixture page for FINDINGS_EXPR: section headers whose aria-controls names the
+// region of finding rows, and a click on a row that shows its comment card when
+// the fixture has one. A card's text gains the Learn more part once its
+// <details> is open. A fake clock makes the wait for a missing card instant.
+const fx = JSON.parse(readFileSync(join(here, 'devin-fetch.fixture.json'), 'utf8'));
+let now = 0;
+Date.now = () => now;
+globalThis.setTimeout = (fn, ms) => { now += ms; queueMicrotask(fn); };
+function findingsPage({sections, cards}) {
+  const clicked = [], shown = [], regions = {}, buttons = [];
+  sections.forEach(({header, expanded, rows}, i) => {
+    buttons.push({textContent: header, getAttribute: (n) => ({'aria-expanded': expanded, 'aria-controls': rows ? `r${i}` : null})[n] ?? null});
+    if (!rows) return;
+    const els = rows.map(({text, aria}) => ({innerText: text, textContent: text.replace(/\n/g, ''), getAttribute: (n) => (n === 'aria-label' ? aria : null), click() {
+      clicked.push(text.split('\n')[0] || aria);
+      const c = cards.find((k) => k.closed.split('\n').includes(text.split('\n')[0]));
+      const details = {open: false};
+      if (c) shown.push({get innerText() { return details.open ? c.open : c.closed; }, querySelectorAll: () => (c.open ? [details] : [])});
+    }}));
+    regions[`r${i}`] = {querySelectorAll: () => els};
+    buttons.push(...els);
+  });
+  globalThis.document = {getElementById: (id) => regions[id] ?? null, querySelectorAll: (s) => (s === 'button' ? buttons : s === '[data-quote-comment-id]' ? shown : [])};
+  return clicked;
+}
+
+// The markdown extractor (the PY heredoc), run on a page text and harvested findings.
+const py = sh.match(/<<'PY'\n([\s\S]*?)\nPY\n/)[1];
+function extract(text, findings) {
+  const dir = mkdtempSync(join(tmpdir(), 'devin-fetch-'));
+  writeFileSync(join(dir, 'page.txt'), text);
+  writeFileSync(join(dir, 'findings.json'), findings);
+  const r = spawnSync('python3', ['-', join(dir, 'page.txt'), join(dir, 'none'), join(dir, 'none'), join(dir, 'findings.json')], {input: py, encoding: 'utf8'});
+  return r.stdout + r.stderr;
+}
+const section = (md, name) => md.split(`\n## ${name}\n`)[1].split('\n## ')[0].trim();
+
+const FINDINGS = expr('FINDINGS_EXPR');
+clicks = findingsPage(fx.pages[14874]);
+let got = await eval(FINDINGS);
+const [bug] = JSON.parse(got);
+check('findings: reads the bug card with its Learn more part', [bug.cat, bug.title, bug.kind, bug.loc, bug.label, bug.body.startsWith('For a by-value struct'), /\n\nMetal storage lowering[\s\S]*\n\nRecommended fix: Restrict/.test(bug.body), /Learn more|Copy bug|Mark resolved/.test(bug.body)],
+  ['bugs', 'By-value shader arguments lose their snapshots', 'Bug', 'slang-emit.cpp:2796', 'Potential Bug', true, true, false]);
+check('findings: clicks only the finding row', clicks, ['By-value shader arguments lose their snapshots']);
+let md = extract(fx.pages[14874].text, got);
+check('extract: the bug keeps title, kind, location and full body', [/^### By-value shader arguments lose their snapshots\n\nBug \(Potential Bug\) · slang-emit\.cpp:2796\n\nFor a by-value[\s\S]*Recommended fix:/.test(section(md, 'Bugs')), section(md, 'Flags'), section(md, 'Vulnerabilities')],
+  [true, '(none reported)', '(none reported)']);
+
+clicks = findingsPage(fx.pages[13583]);
+got = await eval(FINDINGS);
+check('findings: a flag without a card keeps an empty body', JSON.parse(got).map((f) => [f.cat, f.kind, f.loc, f.body.slice(0, 20)]),
+  [['flags', 'Investigate', 'promote-param-fields.slang:86-88', 'The size floor is go'], ['flags', 'Investigate', 'slang-emit.cpp:2471-2474', ''], ['flags', 'Investigate', 'slang-ir-promote-param-fields.cpp:407-425', '']]);
+check('findings: never clicks Resolve, Post to GitHub or Copy', clicks.filter((c) => /^(Resolve|Post to GitHub|Copy)$/.test(c)), []);
+md = extract(fx.pages[13583].text, got);
+check('extract: unread bodies get BODY-MISSING, rows without cards too', [(section(md, 'Flags').match(/BODY-MISSING/g) || []).length, /^Exported functions lose their public signatures\nBug\n.*\n\nBODY-MISSING/.test(section(md, 'Bugs'))], [2, true]);
+check('extract: unreadable findings file falls back to the page rows', /lose their snapshots\nBug\nslang-emit.cpp:2796[\s\S]*BODY-MISSING/.test(section(extract(fx.pages[14874].text, 'not json'), 'Bugs')), true);
 
 console.log(`\n${bad} failing`);
 process.exit(bad ? 1 : 0);

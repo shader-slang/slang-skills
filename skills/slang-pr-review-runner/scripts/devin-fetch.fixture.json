@@ -1,0 +1,114 @@
+{
+  "_source": "Trimmed from the anonymous Devin Review pages app.devin.ai/review/shader-slang/slang/pull/14874 and /pull/13583, captured 2026-12-15 with agent-browser. Each page lists its sidebar sections, their rows (text and aria-label), the comment cards a row click opens (innerText with the Learn more <details> closed and open), and document.body.innerText around the sidebar.",
+  "pages": {
+    "13583": {
+      "sections": [
+        {
+          "header": "1 Bug",
+          "expanded": "true"
+        },
+        {
+          "header": "3 Flags",
+          "expanded": "true",
+          "rows": [
+            {
+              "text": "No positive test for small structs\nInvestigate\npromote-param-fields.slang:86-88",
+              "aria": null
+            },
+            {
+              "text": "",
+              "aria": "Resolve"
+            },
+            {
+              "text": "",
+              "aria": "Post to GitHub"
+            },
+            {
+              "text": "",
+              "aria": "Copy"
+            },
+            {
+              "text": "Default optimization level lacks coverage\nInvestigate\nslang-emit.cpp:2471-2474",
+              "aria": null
+            },
+            {
+              "text": "",
+              "aria": "Resolve"
+            },
+            {
+              "text": "",
+              "aria": "Post to GitHub"
+            },
+            {
+              "text": "",
+              "aria": "Copy"
+            },
+            {
+              "text": "Argument timing needs regression coverage\nInvestigate\nslang-ir-promote-param-fields.cpp:407-425",
+              "aria": null
+            },
+            {
+              "text": "",
+              "aria": "Resolve"
+            },
+            {
+              "text": "",
+              "aria": "Post to GitHub"
+            },
+            {
+              "text": "",
+              "aria": "Copy"
+            }
+          ]
+        },
+        {
+          "header": "0 Vulnerabilities",
+          "expanded": "false"
+        }
+      ],
+      "cards": [
+        {
+          "closed": "Investigate\nR86-88\nNo positive test for small structs\n\nThe size floor is gone, but readSmall now reads both fields and remains unpromoted. No changed test exercises promotion of a small struct.\n\nCopy flag\nAsk Devin\nPost to GitHub\nMark resolved"
+        }
+      ],
+      "text": "PR #13583\nDevin's analysis\n\nThis PR stops call sites from copying large aggregate arguments when callees read only a few fields. A callee's unread parts are dropped from its signature, and call sites pass just the fields it reads.\nInfo\nChat\n1 Bug\nExported functions lose their public signatures\nBug\nslang-ir-promote-param-fields.cpp:524\n3 Flags\nNo positive test for small structs\nInvestigate\npromote-param-fields.slang:86-88\nDefault optimization level lacks coverage\nInvestigate\nslang-emit.cpp:2471-2474\nArgument timing needs regression coverage\nInvestigate\nslang-ir-promote-param-fields.cpp:407-425\n0 Vulnerabilities\nNo vulnerabilities found\nReviewers\n"
+    },
+    "14874": {
+      "sections": [
+        {
+          "header": "Outdated1 Bug",
+          "expanded": "true",
+          "rows": [
+            {
+              "text": "By-value shader arguments lose their snapshots\nBug\nslang-emit.cpp:2796",
+              "aria": null
+            },
+            {
+              "text": "",
+              "aria": "Resolve"
+            },
+            {
+              "text": "",
+              "aria": "Copy"
+            }
+          ]
+        },
+        {
+          "header": "Outdated0 Vulnerabilities",
+          "expanded": "false"
+        },
+        {
+          "header": "Outdated0 Flags",
+          "expanded": "false"
+        }
+      ],
+      "cards": [
+        {
+          "closed": "Potential Bug\nR2796\nBy-value shader arguments lose their snapshots\n\nFor a by-value struct loaded through a mutable device pointer, undoParameterCopy passes the pointer instead of preserving the snapshot. Buffer lowering already made the parameter a borrow. A callee that writes through the same pointer then reads the updated struct instead of the original argument.\n\nLearn more\nCopy bug\nAsk Devin\nMark resolved",
+          "open": "Potential Bug\nR2796\nBy-value shader arguments lose their snapshots\n\nFor a by-value struct loaded through a mutable device pointer, undoParameterCopy passes the pointer instead of preserving the snapshot. Buffer lowering already made the parameter a borrow. A callee that writes through the same pointer then reads the updated struct instead of the original argument.\n\nLearn more\n\nMetal storage lowering packs float3 fields in structs reached through device pointers. For a whole-struct load, buffer lowering stores the loaded value in a write-once temporary to preserve the original read. It then specializes the call so the callee borrows that temporary. UndoParameterCopyVisitor checks that the destination is a marked temporary, but not that the load source is immutable. Its late invocation therefore substitutes the mutable source address for the temporary. The borrow pass skips parameters that are already borrows, so it never restores the snapshot.\n\nExample: On Metal, let S contain a float3 payload and an int tag. Call readAfterWrite(*p, p) with a mutable device pointer p whose tag is 1. If [noinline] int readAfterWrite(S before, S* dst) assigns dst->tag = 2 and returns before.tag, the result is 2 instead of 1.\n\nRecommended fix: Restrict the late copy-removal run to loads whose source is proven immutable; the temporary's decoration only establishes that the temporary is write-once. Keep the early copy-back handling separate. Add a regression that checks the mutable source retains its snapshot alongside the existing immutable-buffer test.\n\nCopy bug\nAsk Devin\nMark resolved"
+        }
+      ],
+      "text": "PR #14874\nInfo\nChat\nOutdated\n1 Bug\nBy-value shader arguments lose their snapshots\nBug\nslang-emit.cpp:2796\nOutdated\n0 Vulnerabilities\nOutdated\n0 Flags\nReviewers\n"
+    }
+  }
+}
