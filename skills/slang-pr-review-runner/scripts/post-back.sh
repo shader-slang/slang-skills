@@ -7,8 +7,9 @@
 # Step 6 to a single invocation; the cleanup-then-post sequence lives in
 # one place that's easier to amend later.
 #
-# Usage: post-back.sh [--reviews-only] [--resolve-thread <id>]... <repo> <pr-number> <body-file> [bot-login]
+# Usage: post-back.sh [--reviews-only] [--resolve-thread <id>]... [--inline <json>] <repo> <pr-number> <body-file> [bot-login]
 #   --reviews-only, --resolve-thread: passed to cleanup.sh (see there).
+#   --inline:   line comments for the review, passed to post-review.sh (see there).
 #   repo:       owner/name
 #   pr-number:  numeric
 #   body-file:  path to the markdown body for the review
@@ -32,10 +33,12 @@
 set -uo pipefail
 
 CLEANUP_OPTS=()
+INLINE_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --reviews-only) CLEANUP_OPTS+=("$1"); shift ;;
     --resolve-thread) CLEANUP_OPTS+=("$1" "${2:?--resolve-thread needs an id}"); shift 2 ;;
+    --inline) INLINE_FILE="${2:?--inline needs a file}"; shift 2 ;;
     *) break ;;
   esac
 done
@@ -61,7 +64,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 2. Post review (COMMENT-state). post-review.sh exits 3 on 403 and
 #    propagates other errors. We exit with the same code so callers can
 #    distinguish 403 (graceful degrade) from other failures.
-"$SCRIPT_DIR/post-review.sh" "$REPO" "$PR" "$BODY_FILE"
+"$SCRIPT_DIR/post-review.sh" "$REPO" "$PR" "$BODY_FILE" ${INLINE_FILE:+"$INLINE_FILE"}
 RC=$?
 
 if [ "$RC" -eq 0 ]; then
