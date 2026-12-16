@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests for thread-decisions.py (and cleanup.sh --decisions, which runs it): list shows the
 # bot's open threads; apply replies, resolves only settled threads, minimizes only reviews
-# with no open thread, and in act mode lets the decision model keep a thread open. A stub
-# `gh` answers from a fixture that reflects earlier resolves, and logs every mutation.
+# with no open thread, and in act mode lets the decision model keep a thread open. The model
+# sees a moved thread where its line is now. A stub `gh` answers from a fixture that reflects
+# earlier resolves, and logs every mutation.
 #
 # Usage: bash scripts/thread-decisions.test.sh   (exit 0 = all passed)
 set -u
@@ -31,20 +32,25 @@ def out(line):
         fh.write(line + "\n")
 if args[:2] == ["api", "repos/o/r/contents/src/a.cpp?ref=HEAD1"]:
     print("\n".join(f"code line {n}" for n in range(1, 60)))
+elif args[:2] == ["api", "repos/o/r/compare/C0...HEAD1"]:
+    print(json.dumps({"behind_by": int(os.environ.get("FORCE_PUSHED", "0")), "files": [{"filename": "src/a.cpp",
+        "patch": "@@ -10,2 +10,5 @@\n ten\n+n1\n+n2\n+n3\n eleven\n@@ -18,1 +21,2 @@\n-old\n+new\n+new2"}]}))
 elif "reviewThreads(last" in q:
-    def thread(tid, review, author, resolved=False, replies=()):
+    def thread(tid, review, author, resolved=False, replies=(), line=20):
         comments = [{"author": {"login": author}, "body": f"finding {tid}", "url": f"https://x/{tid}",
                      "pullRequestReview": {"id": review}}]
         comments += [{"author": {"login": "human"}, "body": r, "url": "u", "pullRequestReview": {"id": "RH"}} for r in replies]
-        return {"id": tid, "isResolved": resolved or f"resolve {tid}" in done, "isOutdated": False,
-                "path": "src/a.cpp", "line": 20, "originalLine": 18, "comments": {"nodes": comments}}
+        return {"id": tid, "isResolved": resolved or f"resolve {tid}" in done, "isOutdated": line is None,
+                "path": "src/a.cpp", "line": line, "originalLine": 18, "comments": {"nodes": comments},
+                "origin": {"nodes": [{"diffHunk": f"@@ -16,3 +16,3 @@\n ctx\n-was\n+finding line {tid}",
+                                      "originalCommit": {"oid": "C0"}}]}}
     def review(rid, author, minimized=False):
         return {"id": rid, "isMinimized": minimized or f"minimize {rid}" in done, "author": {"login": author}}
     print(json.dumps({"data": {"repository": {"pullRequest": {
         "headRefOid": "HEAD1",
         "reviews": {"nodes": [review("R1", "nv-slang-bot"), review("R2", "nv-slang-bot"), review("R3", "human"),
                               review("R4", "nv-slang-bot", minimized=True), review("R5", "nv-slang-bot")]},
-        "reviewThreads": {"nodes": [thread("T1", "R1", "nv-slang-bot", replies=["Fixed it"]), thread("T2", "R1", "nv-slang-bot"),
+        "reviewThreads": {"nodes": [thread("T1", "R1", "nv-slang-bot", replies=["Fixed it"]), thread("T2", "R1", "nv-slang-bot", line=None),
                                     thread("T3", "R2", "nv-slang-bot"), thread("T4", "R3", "human"),
                                     thread("T5", "R2", "nv-slang-bot", resolved=True)]}}}}}))
 elif "addPullRequestReviewThreadReply" in q:
@@ -63,8 +69,9 @@ cat > "$T/stub/decide.sh" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = --mode ]; then echo "$DECIDE_MODE"; exit 0; fi
 REQ=$(cat)
-echo "decide $1 $2 $3 code=$(jq -r '.state.code_now | split("\n") | length' <<< "$REQ")" >> "$GH_LOG"
-jq -cn --arg c "$DECIDE_ANSWER" '{answered: true, answers: {status: {type: "choice", choice: $c}}}'
+echo "decide $1 $2 $3 line=$(jq -r .state.line <<< "$REQ") code=$(jq -r '.state.code_now | split("\n") | length' <<< "$REQ")" \
+  "then=$(jq -r '.state.code_then | split("\n") | last' <<< "$REQ")" >> "$GH_LOG"
+jq -cn --arg c "$DECIDE_ANSWER" --argjson p "${DECIDE_CONF:-0.99}" '{answered: true, answers: {status: {type: "choice", choice: $c, confidence: $p}}}'
 STUB
 chmod +x "$T/stub/gh"
 cat > "$T/decisions.json" <<'JSON'
@@ -100,8 +107,11 @@ check "off: leaves a human review and a minimized one" bash -c '! grep -qE "mini
 check "off: asks no model" didnt off "decide"
 
 run shadow shadow still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
-check "shadow: asks the model about each decided thread, with the code" bash -c '[ "$(grep -c "^decide review-thread .* code=31$" "$0")" = 3 ]' "$T/shadow.log"
-check "shadow: passes the reviewer's decision and the ref" did shadow "decide review-thread fixed o/r#7 src/a.cpp:20 code=31"
+check "shadow: asks the model about each decided thread, with the code" bash -c '[ "$(grep -c "^decide review-thread .* code=31 " "$0")" = 3 ]' "$T/shadow.log"
+check "shadow: passes the reviewer's decision, the ref and the diff the finding was on" did shadow "decide review-thread fixed o/r#7 src/a.cpp:20 line=20 code=31 then=+finding line T1"
+check "shadow: a moved thread is judged where its line is now" grep -q "^decide review-thread no_longer_applies o/r#7 src/a.cpp:18 line=21 code=31 " "$T/shadow.log"
+FORCE_PUSHED=1 run pushed shadow still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
+check "shadow: after a force-push a moved thread has no code now" grep -q "^decide review-thread no_longer_applies o/r#7 src/a.cpp:18 line=null code=0 " "$T/pushed.log"
 check "shadow: the model's answer changes nothing" bash -c 'grep -qx "resolve T1" "$0" && grep -qx "minimize R1" "$0"' "$T/shadow.log"
 
 run act act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
@@ -109,6 +119,9 @@ check "act: the model keeps a thread open the reviewer would resolve" bash -c '!
 check "act: and drops its reply" didnt act "reply T1"
 check "act: the review holding it stays" didnt act "minimize R1"
 check "act: reports what the model kept" grep -q "the model kept 2" "$T/act.out"
+
+DECIDE_CONF=0.1 run unsure act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
+check "act: a veto below the confidence floor lets the resolve through" bash -c 'grep -qx "resolve T1" "$0" && grep -qx "resolve T2" "$0"' "$T/unsure.log"
 
 run agree act fixed python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
 check "act: an agreeing model lets the resolve through" did agree "resolve T1"

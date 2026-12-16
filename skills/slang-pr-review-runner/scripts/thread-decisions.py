@@ -6,8 +6,9 @@ Usage:
   thread-decisions.py apply <repo> <pr> <decisions.json> [bot-login]
 
 `list` prints each unresolved thread the bot started: its id, path, line, whether GitHub marks
-it outdated, its URL and every comment with its author, so the reviewer can judge it against the
-new head and the replies. A thread someone resolved is not listed and is never touched.
+it outdated, the diff it was written on, its URL and every comment with its author, so the
+reviewer can judge it against the new head and the replies. A thread someone resolved is not
+listed and is never touched.
 
 `apply` takes one decision per thread, `[{"thread", "decision", "reply"?}]` with decision
 `fixed`, `no_longer_applies` or `still_applies`. It posts the reply, if any, and resolves a fixed
@@ -15,28 +16,38 @@ or no-longer-applicable thread; a still-applicable thread stays open. A thread w
 is left as it is. Then it marks an earlier bot review outdated only when none of its threads is
 open, so a review is hidden once everything it raised is settled and not before.
 
-The group's decision model checks each decision (decide.sh workflow `review-thread`). In shadow
-mode it only records its answer beside the reviewer's. In act mode an answered `still_applies`
-keeps a thread open that the reviewer would resolve, and drops the reply: resolving a finding
-that still holds hides it from the author, while keeping a settled one open costs a click.
+The group's decision model checks each decision (decide.sh workflow `review-thread`). It sees the
+diff the finding was written against and the same place in the file now. In shadow mode it only
+records its answer beside the reviewer's. In act mode an answered `still_applies` with confidence
+at least VETO_FLOOR keeps a thread open that the reviewer would resolve, and drops the reply:
+resolving a finding that still holds hides it from the author, while keeping a settled one open
+costs a click.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
 SETTLED = ("fixed", "no_longer_applies")
 CONTEXT_LINES = 15
+HUNK_LINES = 20
+# A still_applies answer below this confidence does not keep a thread open: lower answers were
+# wrong too often on threads that were already fixed.
+VETO_FLOOR = 0.7
+HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
+THREAD_FIELDS = """id isResolved isOutdated path line originalLine
+      origin: comments(first: 1) { nodes { diffHunk originalCommit { oid } } }
+      comments(first: 30) { nodes { author { login } body url pullRequestReview { id } } }"""
 DECIDE_SH = os.environ.get("DECIDE_SH", "/app/hooks/lib/decide.sh")
 PULL_QUERY = """
 query($owner: String!, $name: String!, $pr: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
     headRefOid
     reviews(last: 100) { nodes { id isMinimized author { login } } }
-    reviewThreads(last: 100) { nodes { id isResolved isOutdated path line originalLine
-      comments(first: 30) { nodes { author { login } body url pullRequestReview { id } } } } } } } }"""
+    reviewThreads(last: 100) { nodes { """ + THREAD_FIELDS + """ } } } } }"""
 REPLY = """mutation($t: ID!, $b: String!) {
   addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $t, body: $b}) { comment { id } } }"""
 RESOLVE = "mutation($t: ID!) { resolveReviewThread(input: {threadId: $t}) { thread { isResolved } } }"
@@ -46,7 +57,9 @@ QUESTION = {
     "status": {
         "type": "choice",
         "instructions": "The first comment is a code review finding on the file at the path in the state; "
-        "the later comments are replies. Judge the finding against the file as it is now (code_now).",
+        "the later comments are replies. code_then is the diff the finding was written against; its last line "
+        "is the line the finding is on. code_now is the same place in the file now, empty when it is gone. "
+        "Judge the finding against code_now, comparing it with code_then to see what changed.",
         "criteria": {
             "still_applies": "The problem the finding describes is still present in the code now.",
             "fixed": "The code now addresses the problem the finding describes.",
@@ -80,17 +93,71 @@ def login(node: dict) -> str:
     return (node.get("author") or {}).get("login") or ""
 
 
+def thread_entry(t: dict) -> dict:
+    """Return review thread node t as a list entry: where it is, the diff it was written on, and every comment.
+
+    `line` is the thread's line now, or its original line when GitHub no longer places it (`moved`)."""
+    comments = t["comments"]["nodes"]
+    origin = (t.get("origin") or {}).get("nodes") or [{}]
+    return {"thread": t["id"], "path": t["path"], "line": t["line"] or t["originalLine"], "moved": t["line"] is None,
+            "outdated": t["isOutdated"], "url": comments[0]["url"], "hunk": origin[0].get("diffHunk") or "",
+            "commit": (origin[0].get("originalCommit") or {}).get("oid") or "",
+            "comments": [{"author": login(c), "body": c["body"]} for c in comments]}
+
+
 def bot_threads(p: dict, bot: str) -> list[dict]:
     """Return the unresolved threads whose first comment is the bot's, with every comment."""
-    out = []
-    for t in p["reviewThreads"]["nodes"]:
-        comments = t["comments"]["nodes"]
-        if t["isResolved"] or not comments or login(comments[0]) != bot:
-            continue
-        out.append({"thread": t["id"], "path": t["path"], "line": t["line"] or t["originalLine"],
-                    "outdated": t["isOutdated"], "url": comments[0]["url"],
-                    "comments": [{"author": login(c), "body": c["body"]} for c in comments]})
-    return out
+    return [thread_entry(t) for t in p["reviewThreads"]["nodes"]
+            if not t["isResolved"] and t["comments"]["nodes"] and login(t["comments"]["nodes"][0]) == bot]
+
+
+def current_line(repo: str, commit: str, head: str, path: str, line: int) -> int | None:
+    """Return the line of `path` at `head` that `line` at `commit` became, or None when it cannot be followed.
+
+    A removed line maps to where the lines that replaced it start. Consider a finding on line 18 when a later
+    commit adds three lines above it and rewrites it: the result is 21, the first rewritten line, so the model
+    sees what the code became. After a force-push the diff does not run forward from `commit`, so the line is
+    not followed."""
+    if not commit:
+        return None
+    try:
+        diff = json.loads(gh("api", f"repos/{repo}/compare/{commit}...{head}"))
+    except (subprocess.CalledProcessError, ValueError):
+        return None
+    files = diff.get("files") or []
+    if diff.get("behind_by") or len(files) >= 300:
+        return None
+    f = next((f for f in files if path in (f.get("filename"), f.get("previous_filename"))), None)
+    if f is None:
+        return line
+    if "patch" not in f:
+        return None
+    old = new = 1
+    for row in f["patch"].splitlines():
+        m = HUNK_HEADER.match(row)
+        if m:
+            if int(m[1]) > line:
+                break
+            old, new = int(m[1]), int(m[2])
+        elif row.startswith("+"):
+            new += 1
+        elif not row.startswith("\\"):
+            if old == line:
+                return new
+            old, new = old + 1, new + (not row.startswith("-"))
+    return line + new - old
+
+
+def thread_state(repo: str, head: str, t: dict) -> dict:
+    """Return the state the decision model judges thread t by: code_then, the end of the diff the finding was
+    written against, and code_now, the same place in the file at head.
+
+    A thread GitHub no longer places is followed through the changes since the finding, so code_now shows
+    what the code became rather than whatever now sits at the old line number."""
+    line = current_line(repo, t["commit"], head, t["path"], t["line"]) if t["moved"] else t["line"]
+    return {"path": t["path"], "line": line, "outdated": t["outdated"],
+            "code_then": "\n".join(t["hunk"].splitlines()[-HUNK_LINES:]),
+            "code_now": code_near(repo, head, t["path"], line) if line else "", "comments": t["comments"]}
 
 
 def code_near(repo: str, head: str, path: str, line: int) -> str:
@@ -104,17 +171,16 @@ def code_near(repo: str, head: str, path: str, line: int) -> str:
     return "\n".join(f"{n}: {lines[n - 1]}" for n in range(lo, hi + 1))
 
 
-def model_status(repo: str, pr: str, head: str, t: dict, mine: str) -> str | None:
-    """Return the decision model's status for thread t, or None when it did not answer."""
-    state = {"path": t["path"], "line": t["line"], "outdated": t["outdated"],
-             "code_now": code_near(repo, head, t["path"], t["line"] or 1), "comments": t["comments"]}
+def model_status(repo: str, pr: str, head: str, t: dict, mine: str) -> tuple[str | None, float]:
+    """Return the decision model's status for thread t and its confidence, or (None, 0.0) when it did not answer."""
     ref = f"{repo}#{pr} {t['path']}:{t['line']}"
     out = subprocess.run(["bash", DECIDE_SH, "review-thread", mine, ref], capture_output=True, text=True, check=False,
-                         input=json.dumps({"state": state, "questions": QUESTION})).stdout
+                         input=json.dumps({"state": thread_state(repo, head, t), "questions": QUESTION})).stdout
     try:
-        return json.loads(out)["answers"]["status"]["choice"]
+        answer = json.loads(out)["answers"]["status"]
+        return answer["choice"], float(answer.get("confidence") or 0.0)
     except (ValueError, KeyError, TypeError):
-        return None
+        return None, 0.0
 
 
 def mutate(query: str, subject: str, **strings: str) -> bool:
@@ -140,8 +206,8 @@ def apply(repo: str, pr: str, decisions_path: str, bot: str) -> None:
             continue
         mine, reply = d["decision"], d.get("reply")
         if mode in ("shadow", "act"):
-            model = model_status(repo, pr, p["headRefOid"], t, mine)
-            if mode == "act" and mine in SETTLED and model == "still_applies":
+            model, confidence = model_status(repo, pr, p["headRefOid"], t, mine)
+            if mode == "act" and mine in SETTLED and model == "still_applies" and confidence >= VETO_FLOOR:
                 mine, reply, vetoed = "still_applies", None, vetoed + 1
         if reply:
             mutate(REPLY, t["thread"], b=reply)
