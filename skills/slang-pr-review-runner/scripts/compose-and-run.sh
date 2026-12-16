@@ -7,7 +7,7 @@
 # --model may only name that model, because the group's model policy chooses it.
 #
 # Usage:
-#   compose-and-run.sh --mode pr     --pr <N>  --repo <owner/repo> [--max-budget-usd $]
+#   compose-and-run.sh --mode pr     --pr <N>  --repo <owner/repo> [--since <sha>] [--max-budget-usd $]
 #   compose-and-run.sh --mode branch --branch <ref> --repo <owner/repo>
 #   compose-and-run.sh --mode patch  --patch <path> [--base <ref>]
 #   compose-and-run.sh ... --detach
@@ -31,6 +31,7 @@ PR_NUMBER=""
 BRANCH_REF=""
 BRANCH_BASE="origin/master"
 PATCH_FILE=""
+SINCE=""
 REPO=""
 MAX_BUDGET_USD="${REPRO_PR_MAX_BUDGET_USD:-30}"
 MAX_TURNS="${REPRO_PR_MAX_TURNS:-500}"
@@ -45,7 +46,7 @@ while (($#)); do
   case "$1" in
     --detach) DETACH=1; shift; continue ;;
     -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
-    --mode|--pr|--branch|--base|--patch|--repo|--max-budget-usd|--max-turns|--model)
+    --mode|--pr|--branch|--base|--patch|--since|--repo|--max-budget-usd|--max-turns|--model)
       [ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 1; }
       RUN_ARGS+=("$1" "$2") ;;
   esac
@@ -55,6 +56,7 @@ while (($#)); do
     --branch) BRANCH_REF="$2"; shift 2 ;;
     --base) BRANCH_BASE="$2"; shift 2 ;;
     --patch) PATCH_FILE="$2"; shift 2 ;;
+    --since) SINCE="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
     --max-budget-usd) MAX_BUDGET_USD="$2"; shift 2 ;;
     --max-turns) MAX_TURNS="$2"; shift 2 ;;
@@ -66,6 +68,7 @@ done
 # --- Validate inputs -------------------------------------------------------
 
 [ -n "$MODE" ] || { echo "error: --mode pr|branch|patch required" >&2; exit 1; }
+[ -z "$SINCE" ] || [ "$MODE" = pr ] || { echo "error: --since is for pr mode only" >&2; exit 1; }
 
 case "$MODE" in
   pr)
@@ -174,7 +177,7 @@ esac
 # identical. Then verify the marker matches the requested PR before any
 # reviewer is dispatched.
 if [ "$MODE" = "pr" ]; then
-  bash "$HERE/prestage.sh" "$REPO" "$PR_NUMBER" "$REPO_ROOT" "$RUN_DIR"
+  bash "$HERE/prestage.sh" "$REPO" "$PR_NUMBER" "$REPO_ROOT" "$RUN_DIR" "$SINCE"
 
   # Verify the freshly written marker matches the requested PR before dispatch.
   read_marker() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2" 2>/dev/null || true; }

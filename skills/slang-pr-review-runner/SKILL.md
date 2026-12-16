@@ -3,7 +3,7 @@ name: slang-pr-review-runner
 license: MIT
 description: "Reproduces the shader-slang/slang production PR-review bot (anthropics/claude-code-action@v1 + .github/workflows/claude-pr-review.yml) locally. Same claude CLI, same user prompt, same system-prompt append, same model, same six .claude/agents/* subagents, same deepwiki MCP. The inner CLI produces final-review.md; the wrapping workflow optionally posts it back to GitHub as a COMMENT-state review (event=COMMENT only, never APPROVE/REQUEST_CHANGES) when the orchestrator authorizes (via webhook trigger). Mirrors production's pre-cleanup (minimize prior bot reviews, resolve threads) and post-safety-net (dismiss any non-COMMENT bot reviews). Helper scripts: cleanup.sh (pre), post-review.sh (post). In an open-weights NanoClaw group (NANOCLAW_MODEL_WEIGHTS=open) the same prompt runs on OpenCode with the group's model instead of the claude CLI. Used by the /slang-pr-review workflow."
 provides: [code.review]
-argument-hint: "[--mode pr|branch|patch] [--pr N|--branch ref|--patch path] [--repo owner/name] [--max-budget-usd $]"
+argument-hint: "[--mode pr|branch|patch] [--pr N|--branch ref|--patch path] [--repo owner/name] [--since sha] [--max-budget-usd $]"
 allowed-tools: Bash Read Write Edit Grep Glob mcp__deepwiki__ask_question mcp__nanoclaw__send_message mcp__nanoclaw__send_file
 ---
 
@@ -24,6 +24,7 @@ Bridges the `/slang-pr-review` workflow's *what* (review this PR) to the *how* (
 | `scripts/opencode-review.py` | (called by repro.sh and run-clarity.sh in an open-weights group) | Runs the prompt with `opencode run` on the group's model and writes the same outputs as the Claude path. See **Open-weights groups** below. |
 | `scripts/review-engine.test.sh` | (tests) | `bash scripts/review-engine.test.sh`: engine choice, and both paths end to end with stub `claude`/`opencode`/`gh` in a throwaway checkout. |
 | `scripts/prestage.sh` | (called by compose-and-run.sh, pr mode) | Writes `tmp/pr-diff.patch`, `tmp/pr-files.txt` and `tmp/context.json` before the inner CLI starts, as production's pre-stage step does; fails on a phantom PR or an empty diff. |
+| `scripts/prestage.test.sh` | (tests) | `bash scripts/prestage.test.sh`: the full PR diff by default, only the commits after `--since` otherwise, with a stub `gh`. |
 | `scripts/claude-md-excludes.sh` | (called by repro.sh) | Prints the `--settings` JSON (`claudeMdExcludes`) that drops every `CLAUDE.md` above the checkout. Reviewer C's `run-clarity.sh` applies the same exclusion. |
 | `scripts/devin-fetch.sh` | Reviewer B | Drives `agent-browser` to load `app.devin.ai/review/...`, polls for analysis completion (clicking the "View results" card when the analysis finishes while the page is open, then reloading once so the per-category counts render), captures commit-status freshness, expands the Vulnerabilities / Bugs / Flags / Informational panels, clicks each vulnerability, bug and flag row to read its comment card (full body, including the "Learn more" part; a body it cannot read is written as `BODY-MISSING`), and extracts the AI analysis + vulnerabilities + bugs + flags + informational findings to `devin-flags.md`. Default timeout 30 minutes (`--max-minutes`). On timeout it writes `devin-page.txt` and the done-signal booleans into `devin-error.txt` so a renamed panel is diagnosable from the artifacts. Exits 2 on auth-wall, 3 on timeout, 4 on browser-launch-failure (transient — stale Chrome profile lock; the script clears it and retries once first) — workflow treats 2/3/4 as best-effort skip. |
 | `scripts/cleanup.sh` | Pre-cleanup (before posting) | Minimizes prior bot review bodies as `OUTDATED`, resolves prior bot review threads, minimizes prior bot tracking comments. Targets `nv-slang-bot` only (configurable). Mirrors the "Clean up previous Claude reviews" step in production's claude-pr-review.yml. Best-effort — errors swallowed. |
@@ -36,7 +37,7 @@ Bridges the `/slang-pr-review` workflow's *what* (review this PR) to the *how* (
 All three modes produce `final-review.md`. Whether the merged review is then POSTED to GitHub is a separate decision made by the wrapping `/slang-pr-review` workflow — webhook-triggered runs (where a human tagged `@nv-slang-bot review` on the PR) post; chat-triggered runs return via `send_file` only.
 
 ### `--mode pr` (most common)
-`gh pr diff <PR> -R <REPO>` is the source of "what to review".
+`gh pr diff <PR> -R <REPO>` is the source of "what to review". With `--since <sha>` the source is only the PR's commits after `<sha>` (GitHub's compare diff `<sha>...<head>`), for an incremental review after an earlier round.
 
 ### `--mode branch`
 `git diff <base>..<branch>` is the source.
