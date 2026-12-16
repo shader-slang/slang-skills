@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for cleanup.sh: the default cleans every earlier bot review, thread and
-# comment; --reviews-only minimizes the reviews and resolves only the threads
-# named by --resolve-thread. A stub `gh` answers the query and logs mutations.
+# comment. A stub `gh` answers the query and logs mutations. thread-decisions.test.sh
+# covers --decisions.
 #
 # Usage: bash scripts/cleanup.test.sh   (exit 0 = all passed)
 set -u
@@ -40,11 +40,6 @@ check "default: minimizes the bot review" did default "minimize R1"
 check "default: leaves a human review" didnt default "minimize R2"
 check "default: resolves every bot thread" bash -c 'grep -qx "resolve T1" "$0" && grep -qx "resolve T2" "$0"' "$T/default.log"
 check "default: minimizes the bot comment" did default "minimize C1"
-run only --reviews-only --resolve-thread T2
-check "reviews-only: minimizes the bot review" did only "minimize R1"
-check "reviews-only: resolves the named thread" did only "resolve T2"
-check "reviews-only: leaves an unnamed thread" didnt only "resolve T1"
-check "reviews-only: leaves the bot comment" didnt only "minimize C1"
 
 echo
 echo "cleanup.test.sh: $PASS passed, $FAIL failed"
