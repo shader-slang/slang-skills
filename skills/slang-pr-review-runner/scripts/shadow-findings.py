@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Ask the group's decision model about each finding of a posted review, in shadow mode.
 
-Usage: shadow-findings.py <posted-body.md> <decide.sh>
+Usage: shadow-findings.py <posted-body.md> <decide.sh> [<repo> <pr> [<line-comments.json>]]
 
 post-back.sh starts this detached after a post when NANOCLAW_DECISIONS=shadow. A finding is a
 block that starts at a header naming `path:line` in backticks, as Reviewer A's inline comments
 (**`src/x.cpp:12`**) and the clarity items do. decide.sh (workflow `review-finding`, outcome
 `posted`) gets the finding, its location and the diff hunk there, and records the answers in
 decisions.jsonl; the run log gets one line per finding. The review is already posted, so no
-answer changes it.
+answer changes it. The line comments post-back.sh posted with --inline (`{path, line, body}`) are
+findings too; a body finding at the same path and line is the same finding and is asked once.
+With the repository and PR, each call's ref is `<repo>#<pr> <path>:<line>`, which names the
+finding in decisions.jsonl.
 """
 
 import json
@@ -80,16 +83,30 @@ def hunk_around(diff: str, path: str, line: int) -> str:
     return ""
 
 
-def main(body_path: str, decide: str) -> None:
+def line_comments(path: str) -> list[tuple[str, int, str]]:
+    """(path, line, text) for each line comment of a post-back.sh --inline file; [] without one."""
+    try:
+        comments = json.loads(Path(path).read_text(encoding="utf-8")) if path else []
+    except (OSError, ValueError):
+        return []
+    return [(c["path"], int(c["line"]), f"**`{c['path']}:{c['line']}`**\n\n{c['body']}")
+            for c in comments if isinstance(c, dict) and c.get("path") and str(c.get("line", "")).isdigit() and c.get("body")]
+
+
+def main(body_path: str, decide: str, repo: str = "", pr: str = "", inline: str = "") -> None:
     # compose-and-run.sh keeps the diff it reviewed in the run directory, beside the body.
     diff_file = Path(body_path).resolve().parent / "pr-diff.reference"
     diff = diff_file.read_text(encoding="utf-8", errors="replace") if diff_file.exists() else ""
-    for path, line, text in findings(Path(body_path).read_text(encoding="utf-8", errors="replace")):
+    asked = line_comments(inline)
+    seen = {(path, line) for path, line, _ in asked}
+    asked += [f for f in findings(Path(body_path).read_text(encoding="utf-8", errors="replace")) if f[:2] not in seen]
+    for path, line, text in asked:
         hunk = hunk_around(diff, path, line) or "(no hunk of the reviewed diff covers this line)"
         state = f"Review finding at {path}:{line}:\n\n{text[:4000]}\n\nDiff hunk at that line:\n\n{hunk[:3000]}"
         request = json.dumps({"state": state, "questions": QUESTIONS})
+        ref = f"{repo}#{pr} {path}:{line}" if repo and pr else f"{path}:{line}"
         try:
-            proc = subprocess.run(["bash", decide, "review-finding", "posted"], input=request,
+            proc = subprocess.run(["bash", decide, "review-finding", "posted", ref], input=request,
                                   capture_output=True, text=True, timeout=120, check=False)
             print(f"{path}:{line} {proc.stdout.strip()}", flush=True)
         except (OSError, subprocess.SubprocessError) as err:
@@ -97,4 +114,4 @@ def main(body_path: str, decide: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(*sys.argv[1:6])

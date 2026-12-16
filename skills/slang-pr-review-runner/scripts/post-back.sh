@@ -77,7 +77,7 @@ if [ "$RC" -eq 0 ]; then
   DECIDE="${NANOCLAW_HOOKS_DIR:-/app/hooks}/lib/decide.sh"
   if [ "${NANOCLAW_DECISIONS:-off}" = shadow ] && [ -f "$DECIDE" ]; then
     "$SCRIPT_DIR/detach.sh" "$(dirname "$BODY_FILE")/shadow-findings" -- \
-      python3 "$SCRIPT_DIR/shadow-findings.py" "$BODY_FILE" "$DECIDE" >/dev/null 2>&1 || true
+      python3 "$SCRIPT_DIR/shadow-findings.py" "$BODY_FILE" "$DECIDE" "$REPO" "$PR" ${INLINE_FILE:+"$INLINE_FILE"} >/dev/null 2>&1 || true
   fi
 fi
 

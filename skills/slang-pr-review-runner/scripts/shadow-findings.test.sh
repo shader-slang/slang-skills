@@ -85,8 +85,8 @@ around_line_80() { has "$1" 0 '@@ -0,0 +1,100 @@' && has "$1" 0 '+line 55' && ha
 echo "shadow-findings.py:"
 DECIDE_LOG="$T/direct.log" python3 "$HERE/shadow-findings.py" "$T/run/github-review.md" "$T/hooks/lib/decide.sh" > "$T/direct.out"
 check "one call per finding, none for the table row or the inline path" test "$(calls "$T/direct.log")" = 3
-check "workflow review-finding, outcome posted" \
-  python3 -c 'import json,sys; sys.exit(0 if all(json.loads(l)["args"] == ["review-finding", "posted"] for l in open(sys.argv[1])) else 1)' "$T/direct.log"
+check "workflow review-finding, outcome posted, the location as ref" \
+  python3 -c 'import json,sys; a=[json.loads(l)["args"] for l in open(sys.argv[1])]; sys.exit(0 if all(x[:2] == ["review-finding", "posted"] for x in a) and a[0][2] == "tests/c.slang:80" else 1)' "$T/direct.log"
 check "three questions, each with instructions" \
   python3 -c 'import json,sys; q=json.loads(open(sys.argv[1]).readline())["request"]["questions"]; sys.exit(0 if sorted(q) == ["introduced_by_pr", "real_defect", "severity"] and all(v["instructions"] for v in q.values()) and q["severity"]["criteria"] == ["nit", "minor", "major", "blocker"] else 1)' "$T/direct.log"
 check "a heading finding ends at the next heading of its level" hasnt "$T/direct.log" 0 'Inline comments'
@@ -98,6 +98,18 @@ check "a clarity item ends at </details>" hasnt "$T/direct.log" 2 'All three rev
 check "a line outside the diff says so" has "$T/direct.log" 2 'no hunk of the reviewed diff covers this line'
 check "one run-log line per finding" test "$(grep -c '"answered": true' "$T/direct.out")" = 3
 
+# Line comments (post-back.sh --inline): src/a.cpp:3 repeats a body finding, tests/c.slang:90 is new.
+cat > "$T/run/inline.json" <<'JSON'
+[{"path": "src/a.cpp", "line": 3, "body": "Wrong value"},
+ {"path": "tests/c.slang", "line": 90, "body": "This check never runs."},
+ {"path": "no-line.cpp", "body": "skipped"}]
+JSON
+refs() { python3 -c 'import json,sys; print(" | ".join(json.loads(l)["args"][2] for l in open(sys.argv[1])))' "$1"; }
+DECIDE_LOG="$T/inline.log" python3 "$HERE/shadow-findings.py" "$T/run/github-review.md" "$T/hooks/lib/decide.sh" o/r 7 "$T/run/inline.json" > /dev/null
+check "line comments are findings; a body finding at the same line is asked once" test "$(calls "$T/inline.log")" = 4
+check "each ref names the repository, PR and line" test "$(refs "$T/inline.log")" = "o/r#7 src/a.cpp:3 | o/r#7 tests/c.slang:90 | o/r#7 tests/c.slang:80 | o/r#7 tests/b.slang:20"
+check "a line comment's state has its text and hunk" has "$T/inline.log" 1 'This check never runs.'
+
 echo "post-back.sh:"
 post() { PATH="$T/stub:$PATH" NANOCLAW_HOOKS_DIR="$T/hooks" DECIDE_LOG="$T/post.log" bash "$HERE/post-back.sh" o/r 7 "$T/run/github-review.md" > /dev/null 2>&1; }
 post
@@ -108,6 +120,7 @@ NANOCLAW_DECISIONS=shadow post
 check "shadow: the post still exits 0" test $? = 0
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$T/run/shadow-findings/exit-status" ] && break; sleep 1; done
 check "shadow: the detached check asks about each finding" test "$(calls "$T/post.log")" = 3
+check "shadow: the ref names the repository and PR" test "$(refs "$T/post.log" | cut -d' ' -f1)" = "o/r#7"
 
 echo
 echo "shadow-findings.test.sh: $PASS passed, $FAIL failed"
