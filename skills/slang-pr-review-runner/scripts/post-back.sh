@@ -27,6 +27,7 @@
 # Side-effects:
 #   1. cleanup.sh: minimize prior bot reviews/comments + resolve threads
 #   2. post-review.sh: POST COMMENT-state review + safety-net dismissal
+#   3. after a post, with NANOCLAW_DECISIONS=shadow: shadow-findings.py, detached
 #
 # Cleanup is best-effort; post failure is fatal. If cleanup fails but post
 # succeeds, that's still a successful run (cleanup is hygiene).
@@ -69,6 +70,14 @@ RC=$?
 
 if [ "$RC" -eq 0 ]; then
   echo "post-back.sh: ok — $REPO#$PR (bot=$BOT_LOGIN)"
+  # 3. Shadow check (NanoClaw, NANOCLAW_DECISIONS=shadow): the group's decision model
+  #    judges each posted finding, to compare with the review's measured precision. It
+  #    starts after the post and runs detached, so it cannot change or delay the review.
+  DECIDE="${NANOCLAW_HOOKS_DIR:-/app/hooks}/lib/decide.sh"
+  if [ "${NANOCLAW_DECISIONS:-off}" = shadow ] && [ -f "$DECIDE" ]; then
+    "$SCRIPT_DIR/detach.sh" "$(dirname "$BODY_FILE")/shadow-findings" -- \
+      python3 "$SCRIPT_DIR/shadow-findings.py" "$BODY_FILE" "$DECIDE" >/dev/null 2>&1 || true
+  fi
 fi
 
 exit "$RC"
