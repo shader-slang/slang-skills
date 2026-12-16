@@ -7,7 +7,8 @@
 # Step 6 to a single invocation; the cleanup-then-post sequence lives in
 # one place that's easier to amend later.
 #
-# Usage: post-back.sh <repo> <pr-number> <body-file> [bot-login]
+# Usage: post-back.sh [--reviews-only] [--resolve-thread <id>]... <repo> <pr-number> <body-file> [bot-login]
+#   --reviews-only, --resolve-thread: passed to cleanup.sh (see there).
 #   repo:       owner/name
 #   pr-number:  numeric
 #   body-file:  path to the markdown body for the review
@@ -30,6 +31,15 @@
 # succeeds, that's still a successful run (cleanup is hygiene).
 set -uo pipefail
 
+CLEANUP_OPTS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --reviews-only) CLEANUP_OPTS+=("$1"); shift ;;
+    --resolve-thread) CLEANUP_OPTS+=("$1" "${2:?--resolve-thread needs an id}"); shift 2 ;;
+    *) break ;;
+  esac
+done
+
 REPO="${1:?repo required (owner/name)}"
 PR="${2:?pr number required}"
 BODY_FILE="${3:?body-file path required}"
@@ -45,7 +55,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 1. Pre-cleanup. Best-effort — failures here don't block the post; the
 #    new review just lands on top of any prior bot content. Cleanup runs
 #    silently on success and prints a "minimized N, resolved M" line.
-"$SCRIPT_DIR/cleanup.sh" "$REPO" "$PR" "$BOT_LOGIN" \
+"$SCRIPT_DIR/cleanup.sh" ${CLEANUP_OPTS[@]+"${CLEANUP_OPTS[@]}"} "$REPO" "$PR" "$BOT_LOGIN" \
   || echo "post-back.sh: cleanup non-fatal — proceeding to post" >&2
 
 # 2. Post review (COMMENT-state). post-review.sh exits 3 on 403 and
