@@ -12,6 +12,10 @@ line (and start_line) are new-side lines of one hunk of that file's patch.
 The others go to outside.md as `**path:line**` sections, which post-review.sh
 appends to the review body. Consider a finding on a caller three files away
 from the change: it still reaches the author, in the body instead of on a line.
+
+A line comment is a short note on one line, so a comment with more than
+PROSE_LIMIT characters of prose (text outside fenced code blocks) also goes to
+outside.md, and stderr names it so the reviewer can shorten it next time.
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ import re
 import sys
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+FENCE = re.compile(r"^ {0,3}(```|~~~).*?^ {0,3}\1[^\n]*$", re.MULTILINE | re.DOTALL)
+PROSE_LIMIT = 400
 
 
 def right_lines(patch):
@@ -44,6 +50,18 @@ def anchorable(c, files):
     return start is None or (start < c["line"] and lines.get(start) == lines[c["line"]])
 
 
+def prose_length(body):
+    """Return the number of characters in body outside fenced code blocks."""
+    return len(FENCE.sub("", body or "").strip())
+
+
+def where(c):
+    """Return the `path:line` or `path:start-line` label of comment c."""
+    if c.get("start_line"):
+        return f"{c.get('path')}:{c['start_line']}-{c.get('line')}"
+    return f"{c.get('path')}:{c.get('line')}"
+
+
 def main(files_path, comments_path, kept_path, outside_path):
     files = {}
     with open(files_path) as fh:
@@ -53,17 +71,20 @@ def main(files_path, comments_path, kept_path, outside_path):
                 files[f["filename"]] = right_lines(f.get("patch"))
     with open(comments_path) as fh:
         comments = json.load(fh)
-    kept = [c for c in comments if anchorable(c, files)]
-    outside = [c for c in comments if not anchorable(c, files)]
+    kept, outside, long = [], [], 0
+    for c in comments:
+        n = prose_length(c.get("body"))
+        if n > PROSE_LIMIT:
+            print(f"inline-split: {where(c)} has {n} characters of prose (limit {PROSE_LIMIT}); "
+                  "moved to the review body. Keep a line comment to a short note.", file=sys.stderr)
+            long += 1
+        (kept if n <= PROSE_LIMIT and anchorable(c, files) else outside).append(c)
     with open(kept_path, "w") as fh:
         json.dump(kept, fh)
     with open(outside_path, "w") as fh:
         for c in outside:
-            where = f"{c.get('path')}:{c.get('line')}"
-            if c.get("start_line"):
-                where = f"{c.get('path')}:{c['start_line']}-{c.get('line')}"
-            fh.write(f"**`{where}`**\n\n{c.get('body', '').strip()}\n\n")
-    print(f"inline-split: {len(kept)} on the diff, {len(outside)} outside it")
+            fh.write(f"**`{where(c)}`**\n\n{c.get('body', '').strip()}\n\n")
+    print(f"inline-split: {len(kept)} on a line, {len(outside)} in the body ({long} too long)")
 
 
 if __name__ == "__main__":

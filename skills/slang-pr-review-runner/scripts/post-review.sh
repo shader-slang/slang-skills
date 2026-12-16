@@ -15,7 +15,7 @@
 #
 # Behavior:
 #   - Comments on lines outside the PR diff move into the body under
-#     "Comments outside the diff" (inline-split.py); if GitHub still answers
+#     "Other comments" (inline-split.py; also comments too long for a line); if GitHub still answers
 #     422, all comments go to the body.
 #   - On 403 (token lacks pull_requests:write on this repo): logs and exits
 #     non-zero. The wrapping workflow falls back to send_file only.
@@ -52,7 +52,7 @@ build_payload() {
   if [ -n "$INLINE_FILE" ] && [ -s "$INLINE_FILE" ]; then
     python3 "$SCRIPT_DIR/inline-split.py" "$1" "$INLINE_FILE" "$WORK/kept.json" "$WORK/outside.md" >&2 || return 1
     if [ -s "$WORK/outside.md" ]; then
-      printf '\n\n### Comments outside the diff\n\n' >> "$WORK/body.md"
+      printf '\n\n### Other comments\n\n' >> "$WORK/body.md"
       cat "$WORK/outside.md" >> "$WORK/body.md"
     fi
   fi
