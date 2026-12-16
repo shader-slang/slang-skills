@@ -16,8 +16,7 @@
 # Behavior:
 #   - Comments on lines outside the PR diff move into the body under
 #     "Comments outside the diff" (inline-split.py); if GitHub still answers
-#     422, all comments go to the body. Threads opened are written to
-#     <inline-comments-json>.threads.tsv.
+#     422, all comments go to the body.
 #   - On 403 (token lacks pull_requests:write on this repo): logs and exits
 #     non-zero. The wrapping workflow falls back to send_file only.
 #   - On any other failure: logs the error body and exits non-zero.
@@ -96,21 +95,6 @@ else
   echo "post-review.sh: post failed (exit $STATUS):" >&2
   cat "$RESPONSE_FILE" >&2
   exit "$STATUS"
-fi
-
-# Record the threads this review opened, one "<thread id>\t<path>:<line>\t<url>"
-# per line in <inline-comments-json>.threads.tsv, so a later round can resolve the
-# thread of a finding it closes (cleanup.sh --resolve-thread).
-if [ "$(jq 'length' "$WORK/kept.json")" -gt 0 ]; then
-  gh api graphql -F owner="${REPO%%/*}" -F name="${REPO##*/}" -F pr="$PR" -f query='
-query($owner: String!, $name: String!, $pr: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-    reviewThreads(last: 100) { nodes { id comments(first: 1) { nodes {
-      path line url pullRequestReview { databaseId } } } } } } } }' 2>/dev/null \
-    | jq -r --argjson rid "${REVIEW_ID:-0}" '.data.repository.pullRequest.reviewThreads.nodes[]
-        | .id as $t | .comments.nodes[0] | select(.pullRequestReview.databaseId == $rid)
-        | "\($t)\t\(.path):\(.line)\t\(.url)"' > "$INLINE_FILE.threads.tsv"
-  echo "post-review.sh: $(wc -l < "$INLINE_FILE.threads.tsv") threads recorded in $INLINE_FILE.threads.tsv"
 fi
 
 # --- Safety net: dismiss any APPROVED / CHANGES_REQUESTED reviews from

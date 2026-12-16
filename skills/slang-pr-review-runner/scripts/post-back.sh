@@ -7,8 +7,9 @@
 # Step 6 to a single invocation; the cleanup-then-post sequence lives in
 # one place that's easier to amend later.
 #
-# Usage: post-back.sh [--reviews-only] [--resolve-thread <id>]... [--inline <json>] <repo> <pr-number> <body-file> [bot-login]
-#   --reviews-only, --resolve-thread: passed to cleanup.sh (see there).
+# Usage: post-back.sh [--decisions <json>] [--inline <json>] <repo> <pr-number> <body-file> [bot-login]
+#   --decisions: the reviewer's decision on each open bot thread, passed to
+#               cleanup.sh (see there and thread-decisions.py).
 #   --inline:   line comments for the review, passed to post-review.sh (see there).
 #   repo:       owner/name
 #   pr-number:  numeric
@@ -25,7 +26,8 @@
 #        log + return via send_file.
 #
 # Side-effects:
-#   1. cleanup.sh: minimize prior bot reviews/comments + resolve threads
+#   1. cleanup.sh: with --decisions, carry out the thread decisions; without,
+#      minimize prior bot reviews/comments + resolve threads
 #   2. post-review.sh: POST COMMENT-state review + safety-net dismissal
 #   3. after a post, with NANOCLAW_DECISIONS=shadow: shadow-findings.py, detached
 #
@@ -37,8 +39,7 @@ CLEANUP_OPTS=()
 INLINE_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --reviews-only) CLEANUP_OPTS+=("$1"); shift ;;
-    --resolve-thread) CLEANUP_OPTS+=("$1" "${2:?--resolve-thread needs an id}"); shift 2 ;;
+    --decisions) CLEANUP_OPTS+=("$1" "${2:?--decisions needs a file}"); shift 2 ;;
     --inline) INLINE_FILE="${2:?--inline needs a file}"; shift 2 ;;
     *) break ;;
   esac

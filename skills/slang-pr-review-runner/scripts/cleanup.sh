@@ -8,7 +8,7 @@
 # Production auto-reviews (claude / github-actions) are deliberately not
 # touched — coexistence is allowed; we only collapse our own prior runs.
 #
-# Usage: cleanup.sh [--reviews-only] [--resolve-thread <id>]... <repo> <pr-number> [bot-login]
+# Usage: cleanup.sh [--decisions <json>] <repo> <pr-number> [bot-login]
 #   repo:       owner/name (e.g. shader-slang/slang)
 #   pr-number:  numeric
 #   bot-login:  GraphQL author.login string (default: nv-slang-bot)
@@ -20,28 +20,26 @@
 #   3. minimizeComment(OUTDATED) on every top-level issue comment by this
 #      bot (tracking/progress comments)
 #
-# --reviews-only does step 1 only, and step 2 only for the threads named by
-# --resolve-thread. A caller whose new review restates every open finding uses
-# it: the old reviews are outdated, but a thread whose finding is still open,
-# and the bot's replies to mentions, are not.
+# --decisions replaces all three steps with thread-decisions.py apply: the
+# caller has decided each of the bot's open threads (fixed, no longer applies,
+# still applies), so only settled threads are resolved, an earlier review is
+# minimized only once none of its threads is open, and the bot's other PR
+# comments are left alone.
 #
 # Requires: gh, jq. Token must have pull_requests:write on the target repo
 # (granted via the App installation; OneCLI proxy injects automatically).
 set -uo pipefail
 
-REVIEWS_ONLY=0
-RESOLVE_IDS=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --reviews-only) REVIEWS_ONLY=1; shift ;;
-    --resolve-thread) RESOLVE_IDS="$RESOLVE_IDS ${2:?--resolve-thread needs an id}"; shift 2 ;;
-    *) break ;;
-  esac
-done
+DECISIONS=""
+if [ "${1:-}" = --decisions ]; then DECISIONS="${2:?--decisions needs a file}"; shift 2; fi
 
 REPO="${1:?repo required (owner/name)}"
 PR="${2:?pr number required}"
 BOT_LOGIN="${3:-nv-slang-bot}"
+
+if [ -n "$DECISIONS" ]; then
+  exec python3 "$(dirname "${BASH_SOURCE[0]}")/thread-decisions.py" apply "$REPO" "$PR" "$DECISIONS" "$BOT_LOGIN"
+fi
 
 OWNER="${REPO%%/*}"
 NAME="${REPO##*/}"
@@ -96,16 +94,11 @@ mutation($id: ID!) {
 done
 
 # --- 2. Resolve prior bot-authored review threads ---
-if [ "$REVIEWS_ONLY" -eq 1 ]; then
-  THREAD_IDS="$RESOLVE_IDS"
-else
-  THREAD_IDS="$(echo "$RESULT" | jq -r --arg login "$BOT_LOGIN" \
+for id in $(echo "$RESULT" | jq -r --arg login "$BOT_LOGIN" \
               '.data.repository.pullRequest.reviewThreads.nodes[]
                | select(.isResolved | not)
                | select((.comments.nodes[0].author.login // "") == $login)
-               | .id')"
-fi
-for id in $THREAD_IDS; do
+               | .id'); do
   if gh api graphql -F id="$id" -f query='
 mutation($id: ID!) {
   resolveReviewThread(input: {threadId: $id}) {
@@ -117,7 +110,7 @@ mutation($id: ID!) {
 done
 
 # --- 3. Minimize prior bot top-level issue comments ---
-[ "$REVIEWS_ONLY" -eq 1 ] || for id in $(echo "$RESULT" | jq -r --arg login "$BOT_LOGIN" \
+for id in $(echo "$RESULT" | jq -r --arg login "$BOT_LOGIN" \
               '.data.repository.pullRequest.comments.nodes[]
                | select(.isMinimized | not)
                | select(.author.login == $login)

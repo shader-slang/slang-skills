@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Tests for post-review.sh line comments: a comment on a diff line is posted on
-# the line, one outside the diff moves to the body, a 422 moves every comment to
-# the body, and the threads the review opened are recorded. A stub `gh` serves
-# the PR files and threads and saves each review payload.
+# the line, one outside the diff moves to the body, and a 422 moves every comment to
+# the body. A stub `gh` serves the PR files and saves each review payload.
 #
 # Usage: bash scripts/post-review.test.sh   (exit 0 = all passed)
 set -u
@@ -26,10 +25,6 @@ case "$args" in
     cp "${args##*--input }" "$T_DIR/payload.$n"
     if [ "${FAIL_FIRST:-0}" = 1 ] && [ "$n" = 0 ]; then echo "HTTP 422: Line could not be resolved" >&2; exit 1; fi
     echo '{"id":77,"html_url":"https://example/r77"}' ;;
-  *reviewThreads*)
-    echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
-      {"id":"T_old","comments":{"nodes":[{"path":"src/a.cpp","line":10,"url":"u0","pullRequestReview":{"databaseId":5}}]}},
-      {"id":"T_new","comments":{"nodes":[{"path":"src/a.cpp","line":11,"url":"u1","pullRequestReview":{"databaseId":77}}]}}]}}}}}' ;;
 esac
 STUB
 chmod +x "$T/stub/gh"
@@ -50,8 +45,6 @@ check "the comment on a diff line is posted on its line" \
   test "$(jq -c '[.comments[] | .line]' "$T/payload.0")" = "[11]"
 check "the comment outside the diff moves to the body" \
   grep -q 'src/a.cpp:40`\*\*' <(jq -r .body "$T/payload.0")
-check "only the threads this review opened are recorded" \
-  test "$(cut -f1,2 "$T/inline.json.threads.tsv")" = "$(printf 'T_new\tsrc/a.cpp:11')"
 
 FAIL_FIRST=1 run
 check "after a 422 the review is posted again with every comment in the body" \
