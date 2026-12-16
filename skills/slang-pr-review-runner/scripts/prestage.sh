@@ -12,16 +12,18 @@
 # fresh on every run means no artifact from a previous run survives into this
 # one; the post-run guard in compose-and-run.sh checks the diff's hash afterwards.
 #
-# Usage: prestage.sh <owner/repo> <pr-number> <repo_root> [<copy-dir>]
+# Usage: prestage.sh <owner/repo> <pr-number> <repo_root> [<copy-dir>] [<since-sha>]
 #   base_sha is the checkout's HEAD (the base branch is checked out, like
 #   production). With <copy-dir>, pr-diff.patch is also kept there as
-#   pr-diff.reference for the run's transcript directory.
+#   pr-diff.reference for the run's transcript directory. With <since-sha>, the
+#   diff and paths cover only the PR's commits after it (an incremental review).
 set -euo pipefail
 
 REPO="${1:?usage: prestage.sh <owner/repo> <pr-number> <repo_root> [<copy-dir>]}"
 PR_NUMBER="${2:?missing pr-number}"
 REPO_ROOT="${3:?missing repo_root}"
 COPY_DIR="${4:-}"
+SINCE="${5:-}"
 
 case "$PR_NUMBER" in
   ''|*[!0-9]*) echo "error: pr-number must be a positive integer (got: $PR_NUMBER)" >&2; exit 1 ;;
@@ -33,9 +35,17 @@ HEAD_SHA="$(gh pr view "$PR_NUMBER" -R "$REPO" --json headRefOid -q .headRefOid 
 BASE_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
 mkdir -p "$REPO_ROOT/tmp"
-gh pr diff "$PR_NUMBER" -R "$REPO" > "$REPO_ROOT/tmp/pr-diff.patch"
+if [ -n "$SINCE" ]; then
+  gh api -H "Accept: application/vnd.github.diff" "repos/$REPO/compare/$SINCE...$HEAD_SHA" > "$REPO_ROOT/tmp/pr-diff.patch"
+else
+  gh pr diff "$PR_NUMBER" -R "$REPO" > "$REPO_ROOT/tmp/pr-diff.patch"
+fi
 [ -s "$REPO_ROOT/tmp/pr-diff.patch" ] || { echo "error: pre-staged diff for PR $PR_NUMBER is empty" >&2; exit 1; }
-gh pr view "$PR_NUMBER" -R "$REPO" --json files -q '.files[].path' > "$REPO_ROOT/tmp/pr-files.txt"
+if [ -n "$SINCE" ]; then
+  gh api "repos/$REPO/compare/$SINCE...$HEAD_SHA" --jq '.files[].filename' > "$REPO_ROOT/tmp/pr-files.txt"
+else
+  gh pr view "$PR_NUMBER" -R "$REPO" --json files -q '.files[].path' > "$REPO_ROOT/tmp/pr-files.txt"
+fi
 
 DIFF_SHA256="$( { sha256sum "$REPO_ROOT/tmp/pr-diff.patch" 2>/dev/null \
                   || shasum -a 256 "$REPO_ROOT/tmp/pr-diff.patch"; } | cut -d' ' -f1)"
