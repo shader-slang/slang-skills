@@ -19,7 +19,8 @@ open, so a review is hidden once everything it raised is settled and not before.
 The group's decision model checks each decision (decide.sh workflow `review-thread`). It sees the
 diff the finding was written against and the same place in the file now. In shadow mode it only
 records its answer beside the reviewer's. In act mode an answered `still_applies` with confidence
-at least VETO_FLOOR keeps a thread open that the reviewer would resolve, and drops the reply:
+at least its model's VETO_FLOORS entry keeps a thread open that the reviewer would resolve, and
+drops the reply:
 resolving a finding that still holds hides it from the author, while keeping a settled one open
 costs a click.
 """
@@ -34,9 +35,14 @@ import sys
 SETTLED = ("fixed", "no_longer_applies")
 CONTEXT_LINES = 15
 HUNK_LINES = 20
-# A still_applies answer below this confidence does not keep a thread open: lower answers were
-# wrong too often on threads that were already fixed.
-VETO_FLOOR = 0.7
+# A still_applies answer below its model's floor does not keep a thread open: lower answers were
+# wrong too often on threads that were already fixed. Each decision model has its own confidence
+# scale, so each floor was measured for its model on the same fixed threads. A model with no
+# measured floor only records its answers, as in shadow mode.
+VETO_FLOORS = {
+    "openai/gpt-6-luna-decisions": 0.7,
+    "nvidia/nemotron-deciffusion/nemotron-deciffusion-8b": 0.85,
+}
 HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 THREAD_FIELDS = """id isResolved isOutdated path line originalLine
       origin: comments(first: 1) { nodes { diffHunk originalCommit { oid } } }
@@ -171,16 +177,18 @@ def code_near(repo: str, head: str, path: str, line: int) -> str:
     return "\n".join(f"{n}: {lines[n - 1]}" for n in range(lo, hi + 1))
 
 
-def model_status(repo: str, pr: str, head: str, t: dict, mine: str) -> tuple[str | None, float]:
-    """Return the decision model's status for thread t and its confidence, or (None, 0.0) when it did not answer."""
+def model_status(repo: str, pr: str, head: str, t: dict, mine: str) -> tuple[str | None, float, str]:
+    """Return the decision model's status for thread t, its confidence and the model that answered,
+    or (None, 0.0, "") when it did not answer."""
     ref = f"{repo}#{pr} {t['path']}:{t['line']}"
     out = subprocess.run(["bash", DECIDE_SH, "review-thread", mine, ref], capture_output=True, text=True, check=False,
                          input=json.dumps({"state": thread_state(repo, head, t), "questions": QUESTION})).stdout
     try:
-        answer = json.loads(out)["answers"]["status"]
-        return answer["choice"], float(answer.get("confidence") or 0.0)
+        reply = json.loads(out)
+        answer = reply["answers"]["status"]
+        return answer["choice"], float(answer.get("confidence") or 0.0), str(reply.get("model") or "")
     except (ValueError, KeyError, TypeError):
-        return None, 0.0
+        return None, 0.0, ""
 
 
 def mutate(query: str, subject: str, **strings: str) -> bool:
@@ -206,8 +214,9 @@ def apply(repo: str, pr: str, decisions_path: str, bot: str) -> None:
             continue
         mine, reply = d["decision"], d.get("reply")
         if mode in ("shadow", "act"):
-            model, confidence = model_status(repo, pr, p["headRefOid"], t, mine)
-            if mode == "act" and mine in SETTLED and model == "still_applies" and confidence >= VETO_FLOOR:
+            model, confidence, model_id = model_status(repo, pr, p["headRefOid"], t, mine)
+            floor = VETO_FLOORS.get(model_id)
+            if mode == "act" and mine in SETTLED and model == "still_applies" and floor is not None and confidence >= floor:
                 mine, reply, vetoed = "still_applies", None, vetoed + 1
         if reply:
             mutate(REPLY, t["thread"], b=reply)
