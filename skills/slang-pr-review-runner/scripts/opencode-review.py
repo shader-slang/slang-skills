@@ -27,7 +27,9 @@ The inner run is isolated from the coworker's own OpenCode server, the way
 claude-md-excludes.sh isolates the Claude path from the coworker document: its
 own config directory (temporary, removed when the run ends) and its own data
 and state directories under <run-dir>/opencode/, no external plugins (the
-coworker's hook bridge), no skills or instructions from the home directory, and
+coworker's hook bridge) except, in an evaluation container, the gate plugin
+that NANOCLAW_NESTED_OPENCODE_PLUGIN names (it runs the eval sandbox gate on
+every tool call, as the bridge does for the coworker), no skills or instructions from the home directory, and
 a config that replaces the OPENCODE_CONFIG_CONTENT the coworker's server passes
 to every command it runs.
 
@@ -370,6 +372,22 @@ def mcp_servers(mcp_config: Path) -> dict:
     return out
 
 
+def gate_plugins(env: dict) -> list[str]:
+    """Return the plugin list of the inner run: the gate plugin that the host names
+    in NANOCLAW_NESTED_OPENCODE_PLUGIN for an evaluation container, else none.
+
+    A name that is not a file stops the run, because an evaluation review must not
+    run without its gate.
+    """
+    name = env.get("NANOCLAW_NESTED_OPENCODE_PLUGIN")
+    if not name:
+        return []
+    if not Path(name).is_file():
+        fail(f"NANOCLAW_NESTED_OPENCODE_PLUGIN names {name}, which is not a file; "
+             "an evaluation review does not run without its gate")
+    return [Path(name).resolve().as_uri()]
+
+
 def build_config(args: argparse.Namespace, env: dict, extra_instructions: list[Path]) -> dict:
     repo_root = Path(args.repo_root)
     agents = subagents(repo_root)
@@ -383,6 +401,7 @@ def build_config(args: argparse.Namespace, env: dict, extra_instructions: list[P
             "mcp": mcp_servers(Path(args.mcp_config)),
             "instructions": instruction_files(repo_root, extra_instructions),
             "skills": {"paths": [str(skills_dir.resolve())]} if skills_dir.is_dir() else {},
+            "plugin": gate_plugins(env),
             "autoupdate": False,
             "snapshot": False,
             "share": "disabled",
@@ -527,7 +546,10 @@ def main() -> int:
     (run_dir / "opencode-config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
-    cmd = ["opencode", "run", "--pure", "--format", "json", "--title", args.title,
+    # --pure turns off every external plugin, the gate included, so it applies only
+    # when the config names no plugin.
+    pure = [] if config["plugin"] else ["--pure"]
+    cmd = ["opencode", "run", *pure, "--format", "json", "--title", args.title,
            "--model", config["model"], "--dir", args.repo_root, prompt]
     log(f"model={config['model']} steps={args.max_turns} config={run_dir / 'opencode-config.json'}")
     stream = run_dir / "stream.jsonl"

@@ -192,6 +192,20 @@ check "budget gap is logged" has "has no OpenCode equivalent" "$O/out.log"
 python3 "$HERE/summarize.py" "$O/run" > "$O/summary.txt" 2>&1
 check "summarize.py counts the OpenCode task call" has "1  task" "$O/summary.txt"
 
+echo "open-weights group in an evaluation container:"
+GATE="$T/nested-gate.ts"; echo 'export const G = async () => ({});' > "$GATE"
+# shellcheck disable=SC2086
+run_case eval-gate $OPEN_ENV "NANOCLAW_NESTED_OPENCODE_PLUGIN=$GATE" --
+check "exit 0" rc_is eval-gate 0
+check "the gate plugin is the only plugin" cfg eval-gate "c['plugin'] == ['file://$GATE']"
+check "no --pure, which would turn the gate off" lacks --pure "$T/eval-gate/opencode.args"
+check "no plugin outside an evaluation container" cfg open "c['plugin'] == []"
+# shellcheck disable=SC2086
+run_case eval-gate-missing $OPEN_ENV "NANOCLAW_NESTED_OPENCODE_PLUGIN=$T/no-such-gate.ts" --
+check "a missing gate plugin stops the run" rc_is eval-gate-missing 1
+check "opencode did not run without its gate" absent "$T/eval-gate-missing/opencode.args"
+check "the error names the missing gate" has "is not a file" "$T/eval-gate-missing/out.log"
+
 echo "open-weights group, detached:"
 # shellcheck disable=SC2086
 run_case detached $OPEN_ENV -- --detach
