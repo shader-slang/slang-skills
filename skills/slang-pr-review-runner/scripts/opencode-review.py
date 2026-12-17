@@ -10,7 +10,8 @@ stay the same:
   inputs   the prompt file, the Claude tool allowlist (--allowed-tools syntax),
            the Claude MCP config, an optional system-prompt append, the turn limit
   outputs  <run-dir>/<output>          the last assistant text (the review)
-           <run-dir>/stream.jsonl      OpenCode's raw JSON events
+           <run-dir>/stream.jsonl      OpenCode's raw JSON events, then a Claude-shaped
+                                       `result` record with the run's cost and tokens
            <run-dir>/tool-uses.jsonl   one {"name", "input"} object per tool call
            <run-dir>/subagents/<call>.output   each subagent's returned text
 
@@ -42,9 +43,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # The non-secret API key the NanoClaw OpenCode runner configures
@@ -297,6 +300,20 @@ def positive_int(env: dict, name: str) -> int | None:
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
 
 
+def coworker_model_costs(env: dict, provider: str) -> dict:
+    """Return the `cost` entry of each model in the coworker's own OpenCode
+    config, keyed by model id. The NanoClaw agent runner prices every model it
+    registers (USD per million tokens) and its server passes that config to
+    every command as OPENCODE_CONFIG_CONTENT. The inner run copies the prices,
+    so OpenCode records what each of its sessions cost; without them every
+    cost reads 0."""
+    try:
+        models = json.loads(env.get("OPENCODE_CONFIG_CONTENT") or "{}")["provider"][provider]["models"]
+        return {mid: m["cost"] for mid, m in models.items() if isinstance(m.get("cost"), dict)}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def provider_config(env: dict) -> dict:
     """Return the model and provider keys of the config for the group's model.
 
@@ -332,9 +349,12 @@ def provider_config(env: dict) -> dict:
     context = positive_int(env, "OPENCODE_MODEL_CONTEXT_LIMIT")
     output = positive_int(env, "OPENCODE_MODEL_OUTPUT_LIMIT")
     chat_completions = provider == "openai" and bool(base_url)
+    costs = coworker_model_costs(env, provider)
     models: dict = {}
     for mid in (strip(model), strip(small)):
         entry: dict = {"id": mid, "name": mid, "tool_call": True}
+        if mid in costs:
+            entry["cost"] = costs[mid]
         if mid == strip(model) and context:
             entry["limit"] = {"context": context, **({"output": output} if output else {})}
         if chat_completions:
@@ -496,6 +516,40 @@ def extract(stream: Path, run_dir: Path, output_name: str) -> int:
     return errors
 
 
+def run_result(run_dir: Path, stream: Path, config: dict, rc: int, duration_ms: int) -> dict:
+    """Return a `result` record in Claude Code's stream-json shape for the run.
+
+    Readers of stream.jsonl (summarize.py, the eval runner) take a run's cost
+    from that record. The `opencode run` stream carries only the main session's
+    steps, and each subagent runs in a session of its own, so the totals come
+    from every session in the run's OpenCode store. `total_cost_usd` is None
+    when the config prices no model: OpenCode then records 0, which means
+    unknown, not free.
+    """
+    totals = (0, 0.0, 0, 0, 0, 0, 0)
+    db = run_dir / "opencode" / "data" / "opencode" / "opencode.db"
+    if db.is_file():
+        try:
+            con = sqlite3.connect(db)
+            try:
+                row = con.execute(
+                    "SELECT count(*), sum(cost), sum(tokens_input), sum(tokens_output), sum(tokens_reasoning),"
+                    " sum(tokens_cache_read), sum(tokens_cache_write) FROM session").fetchone()
+            finally:
+                con.close()
+            totals = tuple(v or 0 for v in row)
+        except sqlite3.Error as err:
+            log(f"no session totals from {db}: {err}")
+    sessions, cost, tokens_in, tokens_out, reasoning, cache_read, cache_write = totals
+    priced = any("cost" in m for p in config.get("provider", {}).values() for m in p.get("models", {}).values())
+    steps = sum(1 for rec in events(stream) if rec.get("type") == "step_finish")
+    return {"type": "result", "subtype": "success" if rc == 0 else "error", "is_error": rc != 0,
+            "total_cost_usd": round(cost, 6) if priced else None, "num_turns": steps,
+            "duration_ms": duration_ms, "sessions": sessions,
+            "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out, "reasoning_tokens": reasoning,
+                      "cache_read_input_tokens": cache_read, "cache_creation_input_tokens": cache_write}}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--repo-root", required=True)
@@ -532,6 +586,7 @@ def main() -> int:
     log(f"model={config['model']} steps={args.max_turns} config={run_dir / 'opencode-config.json'}")
     stream = run_dir / "stream.jsonl"
     config_home = Path(tempfile.mkdtemp(prefix="slang-review-opencode-"))
+    started = time.monotonic()
     try:
         seed_config_home(config_home, env)
         proc = subprocess.Popen(
@@ -556,6 +611,10 @@ def main() -> int:
     errors = extract(stream, run_dir, args.output)
     if rc == 0 and errors:
         rc = 1
+    result = json.dumps(run_result(run_dir, stream, config, rc, int((time.monotonic() - started) * 1000)))
+    with open(stream, "a", encoding="utf-8") as out:
+        out.write(result + "\n")
+    print(result, flush=True)
     log(f"done (rc={rc})")
     return rc
 
