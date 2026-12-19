@@ -19,6 +19,10 @@
 #     422, all comments go to the body.
 #   - On 403 (token lacks pull_requests:write on this repo): logs and exits
 #     non-zero. The wrapping workflow falls back to send_file only.
+#   - A POST can fail at the gateway (for example 502) after GitHub has
+#     created the review. So before it posts, and again after a failed post,
+#     the script looks for a bot review with the same body; if one is there,
+#     it reports that review and does not post again.
 #   - On any other failure: logs the error body and exits non-zero.
 #   - Always followed by a safety-net pass that dismisses any APPROVED or
 #     CHANGES_REQUESTED reviews from the bot — production's belt-and-
@@ -65,6 +69,18 @@ post_payload() {
   gh api "repos/$REPO/pulls/$PR/reviews" --method POST --input "$WORK/payload.json" >"$RESPONSE_FILE" 2>&1
 }
 
+# find_posted_review: print "<id> <url>" of the newest bot review on the PR
+# whose body is the body of $WORK/payload.json (trailing whitespace ignored),
+# or nothing. The review heading names the round and the commit, so a review
+# with the same body is the same post.
+find_posted_review() {
+  gh api --paginate "repos/$REPO/pulls/$PR/reviews" 2>/dev/null \
+    | jq -rs --slurpfile p "$WORK/payload.json" --arg bot "${BOT_LOGIN}[bot]" '
+        def norm: sub("\\s+$"; "");
+        (add // []) | map(select(.user.login == $bot and ((.body // "") | norm) == ($p[0].body | norm)))
+        | last | select(. != null) | "\(.id) \(.html_url)"' 2>/dev/null
+}
+
 : > "$WORK/files.jsonl"
 if [ -n "$INLINE_FILE" ] && [ -s "$INLINE_FILE" ]; then
   gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | {filename, patch}' > "$WORK/files.jsonl" 2>/dev/null \
@@ -76,14 +92,25 @@ build_payload "$WORK/files.jsonl" || { echo "post-review.sh: cannot read $INLINE
 # the line comments (422), post again with every comment in the body, so the
 # review itself always lands.
 RESPONSE_FILE="$WORK/response"
-post_payload
-STATUS=$?
-if [ "$STATUS" -ne 0 ] && [ "$(jq 'length' "$WORK/kept.json")" -gt 0 ] && grep -q "422" "$RESPONSE_FILE"; then
-  echo "post-review.sh: GitHub rejected the line comments; posting them in the body" >&2
-  build_payload /dev/null && post_payload
+POSTED=$(find_posted_review)
+if [ -n "$POSTED" ]; then
+  echo "post-review.sh: this review is already on the PR, so it is not posted again: id=${POSTED%% *} url=${POSTED#* }"
+  STATUS=0
+else
+  post_payload
   STATUS=$?
+  if [ "$STATUS" -ne 0 ] && [ "$(jq 'length' "$WORK/kept.json")" -gt 0 ] && grep -q "422" "$RESPONSE_FILE"; then
+    echo "post-review.sh: GitHub rejected the line comments; posting them in the body" >&2
+    build_payload /dev/null && post_payload
+    STATUS=$?
+  fi
+  [ "$STATUS" -ne 0 ] && POSTED=$(find_posted_review)
 fi
-if [ "$STATUS" -eq 0 ]; then
+if [ -n "$POSTED" ] && [ "$STATUS" -ne 0 ]; then
+  echo "post-review.sh: posted review id=${POSTED%% *} url=${POSTED#* } (GitHub answered an error after it created the review)"
+elif [ -n "$POSTED" ]; then
+  :
+elif [ "$STATUS" -eq 0 ]; then
   REVIEW_ID=$(jq -r '.id // empty' "$RESPONSE_FILE")
   REVIEW_URL=$(jq -r '.html_url // empty' "$RESPONSE_FILE")
   echo "post-review.sh: posted review id=$REVIEW_ID url=$REVIEW_URL"
