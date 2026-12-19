@@ -196,11 +196,17 @@ def main() -> int:
                 print("Per-model cost:")
                 for model, u in mu.items():
                     print(f"  {model:<60s} ${u.get('costUSD', 0):.2f}")
+            if "sessions" in rec:
+                u = rec.get("usage") or {}
+                print(f"Sessions:     {rec['sessions']} (subagents included)")
+                print(f"Tokens:       input {u.get('input_tokens', 0)}, output {u.get('output_tokens', 0)}, "
+                      f"cache read {u.get('cache_read_input_tokens', 0)}")
             break
 
-    # OpenCode reports cost and tokens per step instead of in a final result.
+    # An OpenCode run without the result record opencode-review.py appends has
+    # only the main session's steps.
     steps = [(r.get("part") or {}) for r in events if r.get("type") == "step_finish"]
-    if steps:
+    if steps and not any(r.get("type") == "result" for r in events):
         tokens = [s.get("tokens") or {} for s in steps]
         print(f"OpenCode steps: {len(steps)}")
         print(f"Total cost:   ${sum(float(s.get('cost') or 0) for s in steps):.2f}")
