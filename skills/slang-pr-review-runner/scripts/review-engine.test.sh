@@ -101,6 +101,16 @@ echo '{"type":"step_start","part":{"type":"step-start"}}'
 echo '{"type":"tool_use","part":{"type":"tool","tool":"task","callID":"call_1","state":{"status":"completed","input":{"subagent_type":"code-quality-reviewer","prompt":"go"},"output":"<task_result>no findings</task_result>"}}}'
 echo "{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"## OpenCode review\\n$body\"}}"
 echo '{"type":"step_finish","part":{"type":"step-finish","cost":0,"tokens":{"input":10,"output":5}}}'
+# OpenCode's session store: the main session and one subagent session.
+mkdir -p "$XDG_DATA_HOME/opencode"
+python3 - "$XDG_DATA_HOME/opencode/opencode.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE session (id TEXT, parent_id TEXT, cost REAL, tokens_input INTEGER, tokens_output INTEGER,"
+            " tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER)")
+con.execute("INSERT INTO session VALUES ('ses_main', NULL, 0.25, 10, 5, 2, 100, 0), ('ses_sub', 'ses_main', 0.5, 20, 7, 3, 300, 0)")
+con.commit()
+PY
 EOF
 chmod +x "$STUB"/*
 
@@ -191,6 +201,44 @@ check "subagent output preserved" has "no findings" "$O/run/subagents/call_1.out
 check "budget gap is logged" has "has no OpenCode equivalent" "$O/out.log"
 python3 "$HERE/summarize.py" "$O/run" > "$O/summary.txt" 2>&1
 check "summarize.py counts the OpenCode task call" has "1  task" "$O/summary.txt"
+# result <case> <python expression over r>: passes when the expression over the
+# last record of the case's stream.jsonl is true.
+result() {
+  python3 - "$T/$1/run/stream.jsonl" "$2" <<'PY'
+import json, sys
+r = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+sys.exit(0 if eval(sys.argv[2]) else 1)
+PY
+}
+check "stream ends with a result record" result open "r['type'] == 'result' and r['subtype'] == 'success' and r['num_turns'] == 1"
+check "result counts the subagent session" result open "r['sessions'] == 2 and r['usage']['input_tokens'] == 30 and r['usage']['cache_read_input_tokens'] == 400"
+check "an unpriced config gives an unknown cost, not 0" result open "r['total_cost_usd'] is None"
+check "an unpriced config prices no model" cfg open "all('cost' not in m for m in c['provider']['openai']['models'].values())"
+
+echo "open-weights group, priced coworker config:"
+PRICED='OPENCODE_CONFIG_CONTENT={"provider":{"openai":{"models":{"nvidia/zai-org/glm-5.3":{"cost":{"input":1.4,"output":4.4,"cache_read":0.14}}}}}}'
+# shellcheck disable=SC2086
+run_case priced $OPEN_ENV "$PRICED" --
+check "priced: exit 0" rc_is priced 0
+check "priced: the model keeps the coworker's price" cfg priced "c['provider']['openai']['models']['nvidia/zai-org/glm-5.3']['cost'] == {'input': 1.4, 'output': 4.4, 'cache_read': 0.14}"
+check "priced: a model the coworker does not price stays unpriced" cfg priced "'cost' not in c['provider']['openai']['models']['nvidia/zai-org/glm-5.3-flash']"
+check "priced: cost of every session" result priced "r['total_cost_usd'] == 0.75"
+python3 "$HERE/summarize.py" "$T/priced/run" > "$T/priced/summary.txt" 2>&1
+check "priced: summarize.py reports the run's cost" has 'Total cost:   \$0.75' "$T/priced/summary.txt"
+
+echo "open-weights group in an evaluation container:"
+GATE="$T/nested-gate.ts"; echo 'export const G = async () => ({});' > "$GATE"
+# shellcheck disable=SC2086
+run_case eval-gate $OPEN_ENV "NANOCLAW_NESTED_OPENCODE_PLUGIN=$GATE" --
+check "exit 0" rc_is eval-gate 0
+check "the gate plugin is the only plugin" cfg eval-gate "c['plugin'] == ['file://$GATE']"
+check "no --pure, which would turn the gate off" lacks --pure "$T/eval-gate/opencode.args"
+check "no plugin outside an evaluation container" cfg open "c['plugin'] == []"
+# shellcheck disable=SC2086
+run_case eval-gate-missing $OPEN_ENV "NANOCLAW_NESTED_OPENCODE_PLUGIN=$T/no-such-gate.ts" --
+check "a missing gate plugin stops the run" rc_is eval-gate-missing 1
+check "opencode did not run without its gate" absent "$T/eval-gate-missing/opencode.args"
+check "the error names the missing gate" has "is not a file" "$T/eval-gate-missing/out.log"
 
 echo "open-weights group, detached:"
 # shellcheck disable=SC2086
