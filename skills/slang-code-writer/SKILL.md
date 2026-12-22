@@ -226,8 +226,8 @@ each target emitter (`source/slang/slang-emit-*.cpp`), and tests under `tests/`.
   `pr: non-breaking` or `pr: breaking change` label.
 - For formatting failures, run the hooks from `./extras/install-git-hooks.sh` or comment `/format`
   on the PR.
-- Write the PR description in the five-part format of `slang-pr-create`: Motivation, Proposed
-  solution, Change summary, Concepts and vocabulary, Process report.
+- Write the PR description by the PR rules of the target repository: the PR section of
+  `AGENTS.md` or `CLAUDE.md`, `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md`.
 
 **Autonomy:** Proceed through format, test, and commit without asking for confirmation. Stop and
 notify the user only if tests fail and you cannot fix the failure.
