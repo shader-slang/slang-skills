@@ -71,7 +71,8 @@ if [ "$1" = --mode ]; then echo "$DECIDE_MODE"; exit 0; fi
 REQ=$(cat)
 echo "decide $1 $2 $3 line=$(jq -r .state.line <<< "$REQ") code=$(jq -r '.state.code_now | split("\n") | length' <<< "$REQ")" \
   "then=$(jq -r '.state.code_then | split("\n") | last' <<< "$REQ")" >> "$GH_LOG"
-jq -cn --arg c "$DECIDE_ANSWER" --argjson p "${DECIDE_CONF:-0.99}" '{answered: true, answers: {status: {type: "choice", choice: $c, confidence: $p}}}'
+jq -cn --arg c "$DECIDE_ANSWER" --argjson p "${DECIDE_CONF:-0.99}" --arg m "${DECIDE_MODEL_ID:-openai/gpt-6-luna-decisions}" \
+  '{answered: true, model: $m, answers: {status: {type: "choice", choice: $c, confidence: $p}}}'
 STUB
 chmod +x "$T/stub/gh"
 cat > "$T/decisions.json" <<'JSON'
@@ -122,6 +123,16 @@ check "act: reports what the model kept" grep -q "the model kept 2" "$T/act.out"
 
 DECIDE_CONF=0.1 run unsure act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
 check "act: a veto below the confidence floor lets the resolve through" bash -c 'grep -qx "resolve T1" "$0" && grep -qx "resolve T2" "$0"' "$T/unsure.log"
+
+NEMO=nvidia/nemotron-deciffusion/nemotron-deciffusion-8b
+DECIDE_CONF=0.8 run lunafloor act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
+check "act: each model has its own floor (0.8 clears the first model's)" bash -c '! grep -qE "resolve T(1|2)" "$0"' "$T/lunafloor.log"
+DECIDE_MODEL_ID=$NEMO DECIDE_CONF=0.8 run nemolow act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
+check "act: (but not the second model's)" bash -c 'grep -qx "resolve T1" "$0" && grep -qx "resolve T2" "$0"' "$T/nemolow.log"
+DECIDE_MODEL_ID=$NEMO DECIDE_CONF=0.9 run nemohigh act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
+check "act: the second model vetoes above its own floor" bash -c '! grep -qE "resolve T(1|2)" "$0"' "$T/nemohigh.log"
+DECIDE_MODEL_ID=other/model DECIDE_CONF=0.99 run unmeasured act still_applies python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
+check "act: a model with no measured floor never vetoes" bash -c 'grep -qx "resolve T1" "$0" && grep -qx "resolve T2" "$0"' "$T/unmeasured.log"
 
 run agree act fixed python3 "$HERE/thread-decisions.py" apply o/r 7 "$T/decisions.json"
 check "act: an agreeing model lets the resolve through" did agree "resolve T1"
