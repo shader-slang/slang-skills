@@ -1,7 +1,7 @@
 ---
 allowed-tools: Bash Read Write Edit Grep Glob
 argument-hint: '[--repo owner/repo-or-url-or-remote] [--no-draft] [--wsl]'
-description: Create and publish a GitHub pull request for Slang work. The branch is pushed to origin (normally the user's fork), and the PR opens in the upstream repository (the parent of origin, or origin itself when it is not a fork) unless the user names another repository or remote. The PR is assigned to the authenticated account and is a draft only for shader-slang/* targets, unless the user asks otherwise. The PR body is a short plain-text description that stays readable in git log; the detailed description is a PR comment. Use for any Slang-related PR creation request, including shader-slang/* targets when the user does not name this skill. Under WSL it uses Windows-hosted tools unless --wsl is given.
+description: Create and publish a GitHub pull request for Slang work. The branch is pushed to origin (normally the user's fork), and the PR opens in the upstream repository (the parent of origin, or origin itself when it is not a fork) unless the user names another repository or remote. The PR is assigned to the authenticated account and is a draft only for shader-slang/* targets, unless the user asks otherwise. The title, the body and the detailed PR comment follow the PR rules of the target repository (AGENTS.md, CONTRIBUTING.md, the PR template). Use for any Slang-related PR creation request, including shader-slang/* targets when the user does not name this skill. Under WSL it uses Windows-hosted tools unless --wsl is given.
 name: slang-pr-create
 required-capabilities: shell git github-cli file-read
 ---
@@ -29,9 +29,8 @@ target repository.
   missing, stop and tell the user to install them or rerun with `--wsl`.
 - **Text.** Load `slang-ste-writing` before you write the title and both descriptions. Claims
   follow the Code craft rules of `slang-code-writer`. Use the terms of `slang-glossary`.
-- **Two parts.** GitHub can use the PR body as the merge commit message. The body is therefore a
-  short plain-text description of at most 1,000 characters. The full explanation goes in a PR
-  comment, which stays out of `git log`.
+- **Format.** The target repository owns the PR format. Its rules decide the title, the body (the
+  merge commit message) and what goes in a PR comment instead. This skill adds no format of its own.
 
 ## Workflow
 
@@ -180,58 +179,38 @@ target repository.
    - Fixed (the PR fully fixes it): `Fixes #123`.
    - Related (it stays open): `Related to #123`. Do not use a closing keyword.
 
-8. Write the title and the short description in `$BODY_FILE`. The title is the merge commit
-   subject: the command form, about 72 characters or fewer. The body is plain text, not Markdown,
-   at most 1,000 characters, wrapped at 72 columns, with one blank line between the parts.
+8. Read the PR rules of the target repository from its default branch (fetched in step 5): the PR
+   section of `AGENTS.md`, then `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md`.
 
-   ```text
-   Fixes #123
-   Related to owner/repo#456
-
-   Summary: One to three sentences on what the PR changes.
-
-   Root cause: One to three sentences on why the problem happens. A
-   feature or refactor uses "Motivation:" and gives the reason instead.
-
-   Generated with <the model and tool that you are, as plain text>
+   ```bash
+   for doc in AGENTS.md CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md; do
+     "$GIT" show "FETCH_HEAD:$doc" 2>/dev/null | clean_line
+   done
    ```
 
-   - No headings, bold, backticks, code fences, tables, Markdown links or HTML. Lists use `1.`.
-   - Omit the issue lines when no reference is known. Never invent one or repeat one.
-   - Put code traces, `file:line` references, the glossary and test logs in the detailed comment.
-   - Use the attribution line of the agent environment if it gives one, as plain text.
-   - A breaking PR adds a `Breaking change:` part after the root cause. It lists what can break
-     for existing systems and shaders, and how users work around or fix it.
+   Write the title and the body in `$BODY_FILE` by those rules. Put the issue lines of step 7 where
+   the rules or the template put them; omit them when no reference is known. Where the rules ask for
+   an AI-assistance line, write it; it replaces a separate attribution line. A repository with no
+   PR rules gets a body of at most 1,000 characters: what changes, why, and the issue lines.
 
-9. Write the detailed description in `$DETAIL_FILE` as Markdown. Omit a section that does not
-   apply, and leave no empty heading or placeholder. Do not repeat the issue lines or the
-   attribution line.
+9. Write in `$DETAIL_FILE`, as Markdown, what the rules move out of the body. For shader-slang/slang
+   that is the process report: a reason for every change, a code trace for each fix in a chain, and
+   the input-shape answer of the Problem-solving method in `slang-code-writer`. Start it with
+   `_Detailed description. It is a comment so that it stays out of the merge commit message._`
+   Keep it well below the GitHub limit of 65,536 characters. With nothing to move, leave the file
+   empty and post no comment. `slang-pr-resolve-comments` later adds a `## Reviewer directives`
+   section to this comment.
 
-   ```markdown
-   _Detailed description. It is a comment so that it stays out of the merge commit message._
-
-   ## Motivation
-   ## Proposed solution
-   ## Change summary
-   ## Concepts and vocabulary
-   ## Process report
-   ```
-
-   - Motivation: the problem, from a concrete example ("Consider this example:") with the full
-     relevant snippet.
-   - Proposed solution: the approach and why it is principled.
-   - Change summary: each file or area and what it does, with function names or `file:line`.
-   - Concepts and vocabulary: only the project-specific or subtle terms the report uses.
-   - Process report: a reason for every change, with a code trace for each fix in a chain. Give
-     the input-shape answer of the Problem-solving method in `slang-code-writer`.
-   - No test logs and no `## Test Plan`. Keep it well below the GitHub limit of 65,536 characters.
-   - `slang-pr-resolve-comments` later adds a `## Reviewer directives` section to this comment.
-
-10. Run the checker on both files. Fix each real finding and run it again.
+10. Run the checker on both files, and the repository's own PR text check when it has one
+    (`extras/pr_text_lint.py` in shader-slang/slang). Fix each real finding and run them again.
 
     ```bash
     python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$BODY_FILE"
-    python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$DETAIL_FILE"
+    [ -s "$DETAIL_FILE" ] && python3 -I "<slang-ste-writing-dir>/scripts/ste_check.py" "$DETAIL_FILE"
+    if "$GIT" cat-file -e FETCH_HEAD:extras/pr_text_lint.py 2>/dev/null; then
+      "$GIT" show FETCH_HEAD:extras/pr_text_lint.py > "$(git_file pr_text_lint.py)"
+      python3 -I "$(git_file pr_text_lint.py)" --title "<title>" --body-file "$BODY_FILE"
+    fi
     ```
 
 11. Create the PR, then post the detailed comment. Set `COMPAT_LABEL` by the label rule.
@@ -247,18 +226,13 @@ target repository.
         echo "$REPO has no label '$COMPAT_LABEL'; creating the PR without it." >&2
       fi
     fi
-    if [ "$COMPAT_LABEL" = "pr: breaking change" ] && ! grep -q '^Breaking change:' "$BODY_FILE"; then
-      echo "A breaking PR needs a 'Breaking change:' part in the short description."; exit 1
-    fi
-    CHARS="$(wc -m < "$BODY_FILE" | tr -d ' \r')"
-    [ "$CHARS" -le 1000 ] || { echo "The body has $CHARS characters; the limit is 1000."; exit 1; }
     DRAFT_ARGS=(); [ "$DRAFT" = true ] && DRAFT_ARGS=(--draft)
     PR_URL="$("$GH" pr create --repo "$REPO" --base "$BASE" --head "$HEAD_REF" \
       --title "<title>" --body-file "$(gh_path "$BODY_FILE")" --assignee @me \
       "${DRAFT_ARGS[@]}" "${LABEL_ARGS[@]}" | clean_line)" || exit 1
     echo "$PR_URL"
-    "$GH" pr comment "$PR_URL" --body-file "$(gh_path "$DETAIL_FILE")" \
-      || echo "The detailed comment failed. Retry: $GH pr comment $PR_URL --body-file $(gh_path "$DETAIL_FILE")" >&2
+    [ -s "$DETAIL_FILE" ] && { "$GH" pr comment "$PR_URL" --body-file "$(gh_path "$DETAIL_FILE")" \
+      || echo "The detailed comment failed. Retry: $GH pr comment $PR_URL --body-file $(gh_path "$DETAIL_FILE")" >&2; }
     ```
 
     In native Windows PowerShell, run the same `git.exe` and `gh.exe` commands in the same order.
